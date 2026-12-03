@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "Orbit",
+    "slug": "orbit-workspace",
+    "version": "1.0.0",
+    "scheme": "orbit",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.northstar.orbit",
+      "infoPlist": { "ITSAppUsesNonExemptEncryption": false }
+    },
+    "android": { "package": "com.northstar.orbit", "edgeToEdgeEnabled": true },
+    "web": {
+      "bundler": "metro",
+      "name": "Orbit - Your company, in focus",
+      "description": "A calm workspace for projects, people and progress."
+    },
+    "plugins": ["expo-secure-store", "expo-notifications"]
+  }
+}

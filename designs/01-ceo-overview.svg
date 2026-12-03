@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1190" viewBox="0 0 1100 1190" role="img" aria-labelledby="title desc">
+<title id="title">Orbit - CEO overview and project portfolio</title>
+<desc id="desc">Two mobile design screens: a summary-first executive dashboard and a searchable project portfolio. All example data is fictional.</desc>
+<defs>
+ <style>
+ text{font-family:'Segoe UI',Arial,sans-serif;fill:#192f38} .muted{fill:#536671}.small{font-size:12px}.body{font-size:14px}.label{font-size:13px;font-weight:600}.h{font-size:23px;font-weight:700}.card{fill:white;stroke:#dce5e7}.green{fill:#12634c}.blue{fill:#2455ab}.red{fill:#ab303c}.white{fill:white}.bold{font-weight:700}
+ </style>
+ <g id="status"><text x="24" y="27" class="label">9:41</text><path d="M312 23v-4m5 4v-7m5 7v-10" stroke="#192f38" stroke-width="3"/><path d="M334 17q7-6 14 0m-11 4q4-4 8 0" fill="none" stroke="#192f38" stroke-width="2"/><rect x="357" y="14" width="19" height="10" rx="3" fill="none" stroke="#192f38"/><rect x="359" y="16" width="14" height="6" rx="1" fill="#192f38"/></g>
+ <g id="nav"><path d="M0 754h390" stroke="#dce5e7"/><rect y="755" width="390" height="89" fill="white"/><g fill="none" stroke="#536671" stroke-width="1.8"><path d="M43 777h7v7h-7zm11 0h7v7h-7zm-11 11h7v7h-7zm11 0h7v7h-7z"/><rect x="139" y="777" width="21" height="18" rx="4"/><path d="M145 773h8v4M244 775v10m-10 10v-10h20v10"/><circle cx="244" cy="773" r="3"/><path d="M329 779h21v17h-21zm0 10h6l2 3h5l2-3h6"/></g><text x="52" y="815" text-anchor="middle" class="small">Overview</text><text x="149" y="815" text-anchor="middle" class="small">Projects</text><text x="244" y="815" text-anchor="middle" class="small">Teams</text><text x="340" y="815" text-anchor="middle" class="small">Inbox</text><rect x="139" y="834" width="112" height="4" rx="2" fill="#192f38"/></g>
+</defs>
+<rect width="1100" height="1190" fill="#edf2f1"/>
+<text x="64" y="51" class="label green" letter-spacing="3">ORBIT / DESIGN PROPOSAL 01</text>
+<text x="64" y="100" font-size="36" font-weight="700">The signal. Not the noise.</text>
+<text x="64" y="133" font-size="16" class="muted">A calm executive workspace. See the health of the organization, then choose where to go deeper.</text>
+<text x="80" y="183" class="label">01 / CEO OVERVIEW</text><text x="630" y="183" class="label">02 / PROJECT PORTFOLIO</text>
+<!-- CEO overview -->
+<g transform="translate(80 205)">
+ <rect x="-8" y="-8" width="406" height="860" rx="38" fill="#192f38"/><rect width="390" height="844" rx="30" fill="#f6f8f9"/>
+ <use href="#status"/>
+ <rect x="24" y="51" width="30" height="30" rx="10" fill="#12634c"/><circle cx="39" cy="66" r="8" stroke="white" fill="none" stroke-width="2"/><text x="64" y="73" font-size="21" font-weight="700">orbit</text>
+ <rect x="255" y="48" width="111" height="40" rx="20" fill="white" stroke="#dce5e7"/><circle cx="275" cy="68" r="10" fill="#e1eee8"/><text x="294" y="73" class="label">CEO view</text>
+ <text x="24" y="116" class="body muted">MONDAY, 30 NOVEMBER</text><text x="24" y="150" class="h">Your company, in focus.</text>
+ <rect x="24" y="170" width="342" height="45" rx="12" class="card"/><text x="40" y="198" class="body bold">Northstar / All teams</text><path d="m338 188 6 6 6-6" fill="none" stroke="#536671" stroke-width="2"/>
+ <rect x="24" y="231" width="342" height="163" rx="19" fill="#153d36"/>
+ <text x="42" y="260" class="body white">Project health</text><text x="42" y="311" font-size="42" class="white bold">12</text><text x="99" y="309" class="body" fill="#dbeae4" style="fill:#dbeae4">projects across 3 teams</text>
+ <path d="M42 329h306" stroke="#42635a"/>
+ <text x="42" y="359" font-size="23" class="white bold">4</text><text x="133" y="359" font-size="23" class="white bold">7</text><text x="254" y="359" font-size="23" class="white bold">1</text>
+ <text x="42" y="380" class="small white">Done</text><text x="133" y="380" class="small white">In progress</text><text x="254" y="380" class="small white">Not started</text>
+ <rect x="24" y="410" width="342" height="62" rx="14" fill="#fff0f1" stroke="#f0c8cd"/><circle cx="47" cy="441" r="11" fill="#ab303c"/><text x="47" y="446" text-anchor="middle" class="white body bold">!</text><text x="68" y="435" class="label red">9 overdue tasks / 2 projects</text><text x="68" y="455" class="small red">Review the work that needs attention</text><path d="m341 435 6 6-6 6" stroke="#ab303c" stroke-width="2" fill="none"/>
+ <text x="24" y="508" font-size="18" class="bold">Task snapshot</text><text x="366" y="508" text-anchor="end" class="small muted">128 total</text>
+ <rect x="24" y="524" width="342" height="10" rx="5" fill="#e0e6ec"/><path d="M29 529h203" stroke="#258468" stroke-width="10"/><path d="M232 529h85.5" stroke="#497cd5" stroke-width="10"/><path d="M349.5 529h11.5" stroke="#aa692a" stroke-width="10"/>
+ <circle cx="30" cy="558" r="4" fill="#258468"/><text x="42" y="563" class="body">78 Done</text><circle cx="202" cy="558" r="4" fill="#497cd5"/><text x="214" y="563" class="body">32 In progress</text>
+ <circle cx="30" cy="584" r="4" fill="#8999ac"/><text x="42" y="589" class="body">12 Not started</text><circle cx="202" cy="584" r="4" fill="#aa692a"/><text x="214" y="589" class="body">6 Blocked</text>
+ <text x="24" y="631" font-size="18" class="bold">Your teams</text><text x="366" y="631" text-anchor="end" class="label green">View all</text>
+ <rect x="24" y="646" width="342" height="84" rx="14" class="card"/><rect x="38" y="663" width="39" height="39" rx="12" fill="#e7efed"/><text x="57" y="688" text-anchor="middle" class="label green">PD</text><text x="89" y="676" class="body bold">Product &amp; delivery</text><text x="89" y="697" class="small muted">Maya Chen / 5 projects</text><text x="89" y="715" class="small red">2 projects have overdue work</text><path d="m341 678 6 6-6 6" fill="none" stroke="#536671" stroke-width="2"/>
+ <use href="#nav"/><rect x="25" y="761" width="54" height="4" rx="2" fill="#12634c"/><text x="52" y="815" text-anchor="middle" class="small green bold">Overview</text>
+</g>
+<!-- Portfolio -->
+<g transform="translate(630 205)">
+ <rect x="-8" y="-8" width="406" height="860" rx="38" fill="#192f38"/><rect width="390" height="844" rx="30" fill="#f6f8f9"/><use href="#status"/>
+ <text x="24" y="79" class="h">Projects</text><rect x="316" y="46" width="50" height="48" rx="15" fill="#12634c"/><path d="M333 70h16m-8-8v16" stroke="white" stroke-width="2"/>
+ <text x="24" y="108" class="body muted">12 projects / organization-wide</text>
+ <rect x="24" y="127" width="342" height="48" rx="13" class="card"/><circle cx="47" cy="149" r="7" fill="none" stroke="#536671" stroke-width="1.8"/><path d="m52 154 5 5" stroke="#536671" stroke-width="1.8"/><text x="70" y="157" class="body muted">Find a project or owner</text>
+ <rect x="24" y="187" width="76" height="44" rx="22" fill="#153d36"/><text x="62" y="214" text-anchor="middle" class="label white">All 12</text>
+ <rect x="109" y="187" width="127" height="44" rx="22" class="card"/><text x="172" y="214" text-anchor="middle" class="label red">Overdue 2</text><rect x="245" y="187" width="121" height="44" rx="22" class="card"/><text x="305" y="214" text-anchor="middle" class="label">Teams / All</text>
+ <text x="24" y="262" class="small muted">ATTENTION FIRST</text><text x="366" y="262" text-anchor="end" class="small green">Sort / Priority</text>
+ <rect x="24" y="278" width="342" height="151" rx="17" class="card"/><text x="42" y="307" font-size="18" class="bold">Orion launch</text><text x="42" y="331" class="small muted">Product &amp; delivery / Maya Chen</text><rect x="42" y="345" width="99" height="25" rx="12" fill="#eaf0ff"/><text x="91" y="362" text-anchor="middle" class="small blue">In progress</text><text x="347" y="362" text-anchor="end" class="small red bold">4 tasks overdue</text><rect x="42" y="385" width="306" height="6" rx="3" fill="#e0e8ec"/><rect x="42" y="385" width="184" height="6" rx="3" fill="#258468"/><text x="42" y="412" class="small muted">24 of 40 tasks done</text><text x="348" y="412" text-anchor="end" class="small muted">Due 26 Nov</text>
+ <rect x="24" y="441" width="342" height="151" rx="17" class="card"/><text x="42" y="470" font-size="18" class="bold">Customer portal</text><text x="42" y="494" class="small muted">Product &amp; delivery / Maya Chen</text><rect x="42" y="508" width="99" height="25" rx="12" fill="#eaf0ff"/><text x="91" y="525" text-anchor="middle" class="small blue">In progress</text><text x="347" y="525" text-anchor="end" class="small red bold">5 tasks overdue</text><rect x="42" y="548" width="306" height="6" rx="3" fill="#e0e8ec"/><rect x="42" y="548" width="175" height="6" rx="3" fill="#258468"/><text x="42" y="575" class="small muted">16 of 28 tasks done</text><text x="348" y="575" text-anchor="end" class="small muted">Due 28 Nov</text>
+ <rect x="24" y="604" width="342" height="126" rx="17" class="card"/><text x="42" y="633" font-size="18" class="bold">Data platform</text><text x="42" y="657" class="small muted">Platform / Jordan Lee</text><rect x="42" y="673" width="99" height="25" rx="12" fill="#eaf0ff"/><text x="91" y="690" text-anchor="middle" class="small blue">In progress</text><text x="348" y="690" text-anchor="end" class="small green">On track</text><text x="42" y="716" class="small muted">8 of 20 tasks done</text><text x="348" y="716" text-anchor="end" class="small muted">Due 12 Dec</text>
+ <use href="#nav"/><rect x="122" y="761" width="54" height="4" rx="2" fill="#12634c"/><text x="149" y="815" text-anchor="middle" class="small green bold">Projects</text>
+</g>
+<text x="80" y="1105" font-size="16" class="bold">Summary first. Detail on demand.</text><text x="80" y="1131" class="body muted">Tap a count to filter. Tap a team to open its branch.</text>
+<text x="630" y="1105" font-size="16" class="bold">Status and lateness are different.</text><text x="630" y="1131" class="body muted">Overdue flags overlap status counts; never add them.</text>
+<text x="64" y="1170" class="small muted">DESIGN ONLY / Fictional sample data / 390 x 844 logical-pixel screens / iOS + Android</text>
+</svg>

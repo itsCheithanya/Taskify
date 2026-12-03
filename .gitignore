@@ -1,0 +1,16 @@
+node_modules/
+.expo/
+dist/
+dist-native/
+coverage/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
+apps/api/test-data.json
+apps/mobile/android/
+apps/mobile/ios/

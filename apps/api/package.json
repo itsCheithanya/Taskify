@@ -1,0 +1,36 @@
+{
+  "name": "@orbit/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nest start --watch",
+    "start": "npm run build && node dist/index.js",
+    "start:prod": "node dist/index.js",
+    "user:create": "node --experimental-strip-types src/create-user.ts",
+    "demo:setup": "node --experimental-strip-types src/setup-demo.ts",
+    "export:test-data": "node --experimental-strip-types src/export-test-data.ts",
+    "migrate:postgres": "node --experimental-strip-types src/migrate-postgres.ts",
+    "test:migrate:postgres": "node --experimental-strip-types --test src/migrate-postgres.test.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "nest build",
+    "test": "npm run build && node --test dist/api.test.js dist/signup.test.js"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.1.0",
+    "helmet": "^8.1.0",
+    "pg": "^8.16.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.0",
+    "@types/express": "^5.0.3",
+    "@types/pg": "^8.15.6"
+  }
+}

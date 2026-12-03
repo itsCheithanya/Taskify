@@ -1,0 +1,29 @@
+{
+  "name": "orbit",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@orbit/api",
+    "demo:setup": "npm run demo:setup --workspace=@orbit/api",
+    "export:test-data": "npm run export:test-data --workspace=@orbit/api",
+    "dev:mobile": "npm run start --workspace=@orbit/mobile",
+    "dev:web": "npm run web --workspace=@orbit/mobile",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test --workspaces",
+    "build:api": "npm run build --workspace=@orbit/api",
+    "build:web": "npm run build:web --workspace=@orbit/mobile"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "~5.9.2"
+  },
+  "overrides": {
+    "expo-font": "~14.0.12"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

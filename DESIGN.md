@@ -1,0 +1,209 @@
+# Orbit application design and data model
+
+This document describes the **current implementation**, not a proposed production architecture. For setup commands and environment configuration, see [README.md](./README.md). Code references are relative to the project root.
+
+## 1. Purpose and scope
+
+Orbit is a project and task management app with a reporting-tree view. People can manage work within their authorized reporting subtree and, with consent, temporarily work from another person's perspective. The same application supports web, Android and iOS through a shared React Native / Expo client.
+
+The backend is a NestJS API backed by **SQLite**. PostgreSQL support is limited to a staging importer; the API cannot run against PostgreSQL yet. This is an MVP rather than a complete multi-tenant production system.
+
+## 2. System architecture
+
+```mermaid
+flowchart LR
+    U[User] --> C[Expo client: web, Android, iOS]
+    C -->|HTTPS or local development HTTP / JSON| A[NestJS API]
+    A --> D[(SQLite database)]
+    A --> W[Notification worker]
+    W --> D
+    W -. optional push .-> E[Expo Push Service]
+    D -. one-time staging snapshot .-> I[PostgreSQL importer]
+    I -. staging only .-> P[(PostgreSQL)]
+```
+
+| Component | Responsibility | Main implementation |
+|---|---|---|
+| Client | Authentication forms, navigation, scoped views, boards, hierarchy, account and preferences | [App.tsx](./apps/mobile/src/App.tsx), [screens.tsx](./apps/mobile/src/screens.tsx), [forms.tsx](./apps/mobile/src/forms.tsx) |
+| Client data and storage | API calls, bearer token storage, timeout and error handling | [api.ts](./apps/mobile/src/api.ts), [types.ts](./apps/mobile/src/types.ts) |
+| API | Routes, session guard, validation, authorization and business operations | [controllers.ts](./apps/api/src/controllers.ts), [orbit.service.ts](./apps/api/src/orbit.service.ts), [app.ts](./apps/api/src/app.ts) |
+| Access scope | Recursive reporting subtree, task/project visibility and summaries | [scope.ts](./apps/api/src/scope.ts) |
+| Persistence | SQLite schema, startup migrations, seed data | [database.ts](./apps/api/src/database.ts) |
+| Notifications | Inbox snapshots, escalation and optional push delivery | [notifications.ts](./apps/api/src/notifications.ts), [notification.worker.ts](./apps/api/src/notification.worker.ts) |
+| Staging importer | Copies an SQLite snapshot to an empty PostgreSQL schema; does not switch the API database | [migrate-postgres.ts](./apps/api/src/migrate-postgres.ts) |
+
+## 3. Accounts, identity and access
+
+- Signup requires name, valid email, password (12–256 characters), title and team. Email is normalized to lowercase. There is no registration code, email verification or password recovery. A newly signed-up account has no reporting parent and does not become an administrator based on signup order.
+- Login accepts email or an existing username and password. Signup does not currently collect a username. Passwords are stored as salted scrypt hashes. Login creates a seven-day bearer session; SQLite stores its SHA-256 token hash, not the bearer token.
+- The legacy `users.role` values remain in the database for compatibility; they do not choose navigation or determine whether a user can create work. `title` and `team` are profile text, not authorization roles.
+- On the web the client stores tokens in `sessionStorage`; native clients use Expo SecureStore. Requests are authenticated on the API. Signup is open to anyone who can reach the API, so restrict network access appropriately.
+- Reporting relationships combine the legacy `users.parent_id` and accepted `reporting_links`, not signup order or a role. A person may report to multiple managers. A person sees themselves and their descendants, not unrelated people or their managers' own tasks. Each request recomputes scope; sharing a project does not expand task visibility. Existing relationships are preserved when upgrading.
+- The operator-only `user:create` CLI can specify an existing parent when creating a user; its `--manager` option names the relationship and is not a role requirement.
+
+### Visibility rules
+
+| Item | How the API determines access |
+|---|---|
+| People and tasks | The effective user's recursive subtree; tasks must belong to someone in that subtree. |
+| Projects | A project is visible if its owner is in scope or it contains at least one scoped task. Its displayed totals use only scoped tasks. |
+| Project phase | The project owner sees and can update the stored project phase. Other viewers see a phase derived from their visible project tasks. |
+| Creating projects | Any signed-in user may choose an owner in their visible subtree. The new project's `branch_id` is set to that owner. |
+| Creating tasks | The project must be visible, and the task owner must be both in the caller's subtree and in the project's owning branch. |
+| Task details and updates | The task must be in the effective user's current scope; otherwise the API returns a neutral unavailable response. |
+
+These are **subtree permissions**, not unrestricted visibility to every user in the database. A new independent account normally sees only itself until a reporting relationship is established or it views another account with delegated permission.
+
+## 4. User-facing features and workflows
+
+### Authentication and account
+
+1. Create an account and then sign in using email and password. Existing provisioned/demo usernames also work at sign-in.
+2. The Account panel shows profile information, notification preferences, delegation requests and granted access.
+3. Signing out removes the current session and that account's registered devices; an impersonation stop is different and only ends the delegated session.
+
+### Navigation and dashboard
+
+All accounts have **Overview**, **My work**, **Projects**, **Teams** and **Inbox**. Overview summarizes visible projects and tasks and provides shortcuts into filtered views and teams. Data is scoped to the effective user. My work shows tasks assigned to that user, with phase/overdue filtering, search and a Kanban board. Task snapshots and project metrics are derived from currently visible data.
+
+### Projects and tasks
+
+1. Select **Create work** or the add action in Projects/My work. Choose **Project** first if there is no visible project.
+2. Enter a project name, an authorized owner and a valid due date. A new project begins in `Not started`.
+3. Choose **Task**, select the project and an authorized owner, and enter a title, due date and phase. A blocked task requires a reason of at least three characters. Optional description is available.
+4. Open a task and choose **Edit task** to change its title, project, assignee, due date, description, phase or blocker. The destination project must be visible and the assignee must be both in the viewer's scope and in that project's reporting branch. Open a project to see its Board, People and Activity views; the explicit move controls also change phase.
+5. Task updates supply the current `version`. The API returns a conflict if it is stale; close and reopen the task before retrying. Completion records time and effective actor, and moving away from Done clears completion fields. Task creation, edits and comments are recorded in activity.
+
+Phases are `Not started`, `In progress`, `Blocked`, and `Done`. Stored project phases exclude `Blocked`. A task is overdue when its due date is before the current date in `ORG_TIMEZONE` and it is not Done.
+
+### Teams and reporting hierarchy
+
+Teams displays the effective user's subtree as **Graph** or **Tree**. The D3 graph uses SVG, supports zoom/reset and scrolling; graph and tree support search/project filters and opening a person's scoped task board. The tree supports expansion and branch focus. Edges mean *reports to*, not task dependencies.
+
+To report to someone, open Account → **Reports to**, enter an existing account's email and invite them. The recipient accepts or declines in Account. Multiple invitations can be pending or accepted. Only acceptance adds a link; it gives the manager access to the person's reporting scope, including current and future descendants and their scoped work. This does not grant impersonation. Either party may remove an accepted link; the sender can cancel a pending invitation. Requests are in-app only. Management is disabled during impersonation. Cycles are rejected on acceptance, including cycles formed by invitations that were pending concurrently. Existing legacy links remain until explicitly removed.
+
+Reporting is a directed acyclic graph. The graph displays each person once and all visible reporting links. The tree can show a person under multiple managers; totals deduplicate shared descendants and tasks. A focused branch shows only people reachable from that focus.
+
+### Impersonation / viewing another person's workspace
+
+The system has two consent-based directions; neither creates a reporting relationship.
+
+**Viewer requests access**
+
+1. Viewer opens Account → **View another user's tree**, enters the owner's exact email or username, and requests access.
+2. Owner sees the incoming request in Account and accepts or declines. The viewer can cancel while pending.
+3. On acceptance a `delegates` grant is created. Viewer chooses **View** beside the owner. Teams and other workspace data are now computed from the owner's tree.
+
+**Owner invites a delegate**
+
+1. Owner chooses Account → **People who can view your workspace for you** → **Add someone** and enters an email or username.
+2. The invited person accepts or declines in Account; the owner may cancel a pending invitation.
+3. Once accepted, the invited person can choose **View** as above.
+
+The account button indicates pending incoming requests; opening the panel refreshes data. These are in-app requests, not email notifications. Decline/cancel deletes the pending row; there is no persistent request history. Existing permissions can be revoked by the owner, immediately invalidating delegated sessions.
+
+An impersonation session lasts up to four hours, keeps both effective user and actual user, and cannot be chained. A banner offers **Stop**, restoring the original session. **This is not read-only**: a delegate can perform permitted actions as the effective user, including task/project changes and preferences. Task activity notes the actual delegate; not every operation has a separate audit record. Managing delegation is blocked during impersonation. Owner and delegate identities do not change, and the delegate does not become a reporting descendant.
+
+### Inbox and notification preferences
+
+- Inbox groups visible project updates as daily `brief`, urgent `attention` for blocked/overdue tasks, `reminder` for the user's own incomplete overdue tasks, and `escalation` for overdue tasks owned by reporting descendants. Reminder and escalation entries identify the task and due date. A person's own tasks are not escalated to themselves.
+- Groups are per user, project, day and type. New overdue tasks reopen reminder or escalation groups; today's group is removed when no corresponding overdue tasks remain. Read/unread state belongs to the recipient. Scope or task-owner changes remove stale snapshots; API responses compare saved and current summaries.
+- Preferences include daily brief time, push/urgent toggles, quiet hours, muted projects and saved task/project filters. Dates/times use `ORG_TIMEZONE` (default `Asia/Kolkata`).
+- The worker runs on API startup and every minute. Push is off unless `PUSH_ENABLED=true`, the user enables it and a device is registered. Reminders and escalations require urgent alerts enabled for push. Push uses Expo with generic notification content, respects quiet hours/mutes and checks Expo ticket acceptance, not downstream delivery receipts. Inbox works without push; the client refreshes while active and on foreground.
+
+### Offline, accessibility and platform behavior
+
+The client has loading, empty, retry and stale/offline states; it may retain already-loaded data in memory on connection failure. Writes are disabled once offline is detected; there is no offline write queue or durable content cache. API requests have a 15-second timeout.
+
+The UI includes labelled controls, safe areas, system text scaling, Android back handling and keyboard avoidance. Kanban has explicit move controls and horizontal layouts on narrow screens. Deep links to tasks require a fresh authorization check. Native notification delivery, platform accessibility and device behavior need real-device testing.
+
+## 5. Data model
+
+SQLite schema version is **7** ([database.ts](./apps/api/src/database.ts)). Foreign keys are enabled; IDs, dates and timestamps are stored as text unless noted. PK = primary key; FK = foreign key; nullable columns are identified below. The diagram shows relationships; the tables following it are authoritative for columns.
+
+```mermaid
+erDiagram
+    USERS ||--o{ USERS : reports_to
+    USERS ||--o{ PROJECTS : owns
+    USERS ||--o{ PROJECTS : branch_root
+    USERS ||--o{ TASKS : owns
+    PROJECTS ||--o{ TASKS : contains
+    TASKS ||--o{ ACTIVITY : has
+    USERS ||--o{ ACTIVITY : acts
+    USERS ||--o| PREFERENCES : has
+    USERS ||--o{ SESSIONS : effective_user
+    USERS o|--o{ SESSIONS : impersonator
+    USERS ||--o{ DELEGATES : grants
+    USERS ||--o{ DELEGATES : receives
+    USERS ||--o{ DELEGATE_REQUESTS : offers
+    USERS ||--o{ DELEGATE_REQUESTS : invited
+    USERS ||--o{ IMPERSONATION_REQUESTS : requested_owner
+    USERS ||--o{ IMPERSONATION_REQUESTS : requester
+    USERS ||--o{ REPORTING_LINKS : report
+    USERS ||--o{ REPORTING_LINKS : manager
+    USERS ||--o{ REPORTING_REQUESTS : requester
+    USERS ||--o{ REPORTING_REQUESTS : invited_manager
+    USERS ||--o{ NOTIFICATIONS : receives
+    PROJECTS ||--o{ NOTIFICATIONS : concerns
+    USERS ||--o{ DEVICES : registers
+```
+
+| Table | Columns and constraints | Purpose |
+|---|---|---|
+| `users` | `id` PK; unique `email`; `name`, `password_hash`, `role`, `title`, `team`; nullable `parent_id` FK → users; nullable unique `username` | Account, profile and legacy reporting parent. `role` is a legacy compatibility field with `ceo`, `manager`, `employee` values. |
+| `projects` | `id` PK; `name`; `owner_id`, `branch_id` FKs → users; `due_date`; `phase` (`Not started`, `In progress`, `Done`) | Project ownership and the root of its assignable branch. |
+| `tasks` | `id` PK; `title`; `project_id` FK → projects; `owner_id` FK → users; `phase`, `due_date`, `description`, `blocker`, `updated_at`; nullable `completed_at`, `completed_by` FK → users; integer `version` | Assigned work, completion and optimistic concurrency. |
+| `activity` | `id` PK; `task_id` FK → tasks; `actor_id` FK → users; `message`, `created_at` | Task creation/status/comment history; delegated task activity includes a textual delegate note. |
+| `sessions` | `token_hash` PK; `user_id` FK → users; `expires_at`; nullable `impersonator_id` FK → users | Hashed login or delegated session. `user_id` is the effective user; `impersonator_id` is the real user during delegation. |
+| `delegates` | Composite PK (`owner_id`, `delegate_id`), both FKs → users; `created_at` | Accepted permission for delegate to act from the owner's perspective. |
+| `delegate_requests` | Composite PK (`owner_id`, `delegate_id`), both FKs → users; `created_at`; IDs must differ | Pending invitation initiated by the workspace owner. |
+| `impersonation_requests` | Composite PK (`owner_id`, `delegate_id`), both FKs → users; `created_at`; IDs must differ | Pending request initiated by the prospective delegate. |
+| `reporting_links` | Composite PK (`user_id`, `manager_id`), both FKs → users; `created_at`; IDs must differ | Accepted additional reporting relationship. Combined with legacy `users.parent_id` for scope. |
+| `reporting_requests` | Composite PK (`user_id`, `manager_id`), both FKs → users; `created_at`; IDs must differ | Pending invitation by the prospective report, awaiting manager acceptance. |
+| `preferences` | `user_id` PK/FK → users; `daily_time`, `push`, `urgent`, `quiet_start`, `quiet_end`, `muted_projects`, `project_filter`, `task_filter` | Per-user inbox/push settings; boolean flags are integers and `muted_projects` is JSON text. |
+| `notifications` | `id` PK; `user_id` FK → users; `project_id` FK → projects; `kind`, `snapshot`, `scope_key`, `created_at`, nullable `read_at`, integer `push_sent`; unique (`user_id`, `project_id`, `kind`, `created_at`) | Per-recipient grouped inbox snapshots; `snapshot` contains JSON summary, task ownership, risks, reminders and escalation information. |
+| `devices` | `token` PK; `user_id` FK → users | Expo push tokens registered to an account. |
+
+Indexes cover task owner, task project, user parent, reporting manager and username. SQLite uses WAL and a busy timeout. Older pre-v5 delegation grants are migrated to pending owner-initiated invitations and old impersonation sessions are deleted; v5 grants and requests are retained when adding v6 access requests. Version 7 adds reporting tables without changing legacy parent links.
+
+## 6. API overview
+
+All paths below are relative to the API host. Except health, signup and login, routes require `Authorization: Bearer <token>`. Errors use `{ \"error\": \"...\" }`; validation errors generally return 400, unauthenticated requests 401, forbidden delegation 403, unavailable scoped items 404 and conflicts 409. API request bodies are limited to 32 KB.
+
+| Method and path | Behavior |
+|---|---|
+| `GET /health` | Health check. |
+| `POST /api/signup` | Create independent account using `name`, `email`, `password`, `title`, `team`. |
+| `POST /api/login` / `POST /api/logout` | Create a session using `email` (email or username) and `password`; end current session. |
+| `GET /api/workspace` | Effective user, scoped people/tasks/projects, summaries, preferences, reporting and delegation lists. |
+| `POST /api/projects` / `PATCH /api/projects/:id` | Create with `name`, `owner_id`, `due_date`; owner updates `phase`. |
+| `POST /api/tasks` / `GET /api/tasks/:id` | Create task with `title`, `project_id`, `owner_id`, `due_date` and optional phase/description/blocker; fetch details/activity. |
+| `PATCH /api/tasks/:id` / `POST /api/tasks/:id/comments` | Update any of `title`, `project_id`, `owner_id`, `due_date`, `description`, `phase` and `blocker` with required `version`; append a `message`. Project/assignee changes require a visible project and an authorized assignee within its branch. |
+| `GET /api/inbox` / `PATCH /api/inbox/:id` | Get visible notification groups / mark one read. |
+| `PUT /api/preferences` / `POST /api/devices` | Replace preference fields / register an Expo push token. |
+| `POST /api/reporting/requests` | Invite a prospective manager with `{ "email": "existing-account-email" }`. |
+| `POST /api/reporting/requests/:userId` / `DELETE /api/reporting/requests/:managerId` | Invited manager accepts/declines with `{ "accept": true/false }` / sender cancels. |
+| `DELETE /api/reporting/links/:otherUserId` | Either party removes an accepted reporting relationship, including a legacy link. |
+| `POST /api/delegates` | Owner invites a delegate with `{ \"identity\": \"email-or-username\" }`. |
+| `POST /api/delegates/requests/:ownerId` / `DELETE /api/delegates/requests/:delegateId` | Recipient accepts/declines with `{ \"accept\": true/false }` / owner cancels invitation. |
+| `POST /api/delegates/access-requests` | Viewer requests access with `{ \"identity\": \"email-or-username\" }`. |
+| `POST /api/delegates/access-requests/:delegateId` / `DELETE /api/delegates/access-requests/:ownerId` | Owner accepts/declines / viewer cancels their pending request. |
+| `DELETE /api/delegates/:delegateId` | Owner revokes an accepted grant. |
+| `POST /api/impersonate` | Start an accepted delegated session with `{ \"personId\": \"owner-id\" }`. |
+
+Server middleware uses Helmet, configured CORS origins, a 300-requests/minute API rate limit and separate login/signup limits of 25 requests per 15 minutes. No sensitive token or password examples are included here.
+
+## 7. Deployment, storage and validation
+
+- Run the API with a persistent writable SQLite database, an HTTPS reverse proxy, trusted CORS origins, demo seeding disabled for real data, and an operational backup process that handles WAL. The current worker design expects a single API worker.
+- `make setup`, `make api`, `make web`, `make android`, and `make android-apk` are local entry points. The debug APK is a development client requiring a running Expo server; it is not a standalone production release.
+- `npm run typecheck`, `npm test` and `npm run build:web` validate types, API/mobile tests and the web bundle. PostgreSQL staging has a separate opt-in integration test described in the README.
+- PostgreSQL import copies the current v7 SQLite snapshot into an empty PostgreSQL schema, checks foreign keys and row counts, and uses a transaction. It neither changes the API runtime nor synchronizes later writes.
+
+## 8. Current gaps and operational considerations
+
+- No PostgreSQL runtime, multi-tenant isolation, self-service password recovery, email verification, account deactivation, attachments or SSO.
+- Signup is open, and user lookup for delegation uses exact account identifiers. The app is not a substitute for reviewed production identity/access policies.
+- Delegation is full-perspective access, not tree-only or per-project access. An operator must decide whether this permission model is appropriate before deploying with real user data.
+- In-app request alerts have no email delivery or request history. Native push needs platform configuration and delivery is best-effort.
+- Production hosting, monitoring, retention, recovery, backups, native distribution and physical-device accessibility checks remain operational responsibilities.
