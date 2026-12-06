@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Database, Person } from "./database.ts";
+import type { Person } from "./database.ts";
+import type { RuntimeStore } from "./runtime-database.ts";
 import {
   publicPersonColumns,
   scopeKey,
@@ -19,12 +20,12 @@ export interface Preferences {
   project_filter: string;
   task_filter: string;
 }
-export function preferences(db: Database, userId: string) {
-  return db
+export async function preferences(db: RuntimeStore, userId: string) {
+  return (await db
     .prepare(
       "SELECT daily_time,push,urgent,quiet_start,quiet_end,muted_projects,project_filter,task_filter FROM preferences WHERE user_id=?",
     )
-    .get(userId) as unknown as Preferences;
+    .get(userId)) as unknown as Preferences;
 }
 export function orgTime(timezone: string, now = new Date()) {
   return new Intl.DateTimeFormat("en-GB", {
@@ -34,22 +35,22 @@ export function orgTime(timezone: string, now = new Date()) {
     hour12: false,
   }).format(now);
 }
-export function refreshInbox(db: Database, timezone: string, now = new Date()) {
+export async function refreshInbox(db: RuntimeStore, timezone: string, now = new Date()) {
   const date = today(timezone, now);
   const time = orgTime(timezone, now);
-  const people = db
+  const people = (await db
     .prepare(`SELECT ${publicPersonColumns} FROM users`)
-    .all() as unknown as Person[];
-  db.exec("BEGIN");
+    .all()) as unknown as Person[];
+  (await db.exec("BEGIN"));
   try {
     for (const user of people) {
-      const branch = scopePeople(db, user.id);
+      const branch = (await scopePeople(db, user.id));
       const key = scopeKey(branch);
       // Old snapshots must not survive a reporting change or reassignment.
-      db.prepare("DELETE FROM notifications WHERE user_id=? AND scope_key<>?").run(user.id, key);
-      const tasks = scopedTasks(db, user.id);
-      const projects = visibleProjects(db, user, tasks, branch, date);
-      const prefs = preferences(db, user.id);
+      (await db.prepare("DELETE FROM notifications WHERE user_id=? AND scope_key<>?").run(user.id, key));
+      const tasks = (await scopedTasks(db, user.id));
+      const projects = (await visibleProjects(db, user, tasks, branch, date));
+      const prefs = (await preferences(db, user.id));
       for (const p of projects) {
         const projectTasks = tasks.filter((t) => t.project_id === p.id);
         const taskVersions = projectTasks
@@ -93,13 +94,13 @@ export function refreshInbox(db: Database, timezone: string, now = new Date()) {
           reminders,
           snapshotAt: `${date}T${time}:00`,
         });
-        const existingRows = db
+        const existingRows = (await db
           .prepare("SELECT id,snapshot FROM notifications WHERE user_id=? AND project_id=?")
-          .all(user.id, p.id);
+          .all(user.id, p.id));
         for (const row of existingRows) {
           const previous = JSON.parse(String(row.snapshot)) as { taskVersions: string };
           if (previous.taskVersions !== taskVersions)
-            db.prepare("DELETE FROM notifications WHERE id=?").run(String(row.id));
+            (await db.prepare("DELETE FROM notifications WHERE id=?").run(String(row.id)));
         }
         const kinds = time >= prefs.daily_time ? ["brief"] : [];
         if (prefs.urgent && (p.summary.overdue || p.summary.blocked)) kinds.push("attention");
@@ -108,27 +109,27 @@ export function refreshInbox(db: Database, timezone: string, now = new Date()) {
         for (const kind of kinds) {
           // A single group per project/day/type, never one alert per routine transition.
           const stamp = `${date}T00:00:00`;
-          const existing = db
+          const existing = (await db
             .prepare(
               "SELECT id,snapshot FROM notifications WHERE user_id=? AND project_id=? AND kind=? AND substr(created_at,1,10)=?",
             )
-            .get(user.id, p.id, kind, date);
+            .get(user.id, p.id, kind, date));
           if (!existing)
-            db.prepare(
+            (await db.prepare(
               "INSERT INTO notifications(id,user_id,project_id,kind,snapshot,scope_key,created_at) VALUES (?,?,?,?,?,?,?)",
-            ).run(randomUUID(), user.id, p.id, kind, snapshot, key, stamp);
+            ).run(randomUUID(), user.id, p.id, kind, snapshot, key, stamp));
           else if (kind === "attention") {
             const previous = JSON.parse(String(existing.snapshot)) as { riskKeys?: string[] };
             const oldRisks = previous.riskKeys ?? [];
             if (riskKeys.some((risk) => !oldRisks.includes(risk))) {
-              db.prepare(
+              (await db.prepare(
                 "UPDATE notifications SET snapshot=?,read_at=NULL,push_sent=0 WHERE id=?",
-              ).run(snapshot, String(existing.id));
+              ).run(snapshot, String(existing.id)));
             } else if (riskKeys.length !== oldRisks.length) {
-              db.prepare("UPDATE notifications SET snapshot=? WHERE id=?").run(
+              (await db.prepare("UPDATE notifications SET snapshot=? WHERE id=?").run(
                 snapshot,
                 String(existing.id),
-              );
+              ));
             }
           } else if (kind === "escalation" || kind === "reminder") {
             const previous = JSON.parse(String(existing.snapshot)) as {
@@ -139,43 +140,43 @@ export function refreshInbox(db: Database, timezone: string, now = new Date()) {
             const oldItems = (kind === "escalation" ? previous.escalations : previous.reminders) ?? [];
             const oldIds = oldItems.map((e) => e.taskId);
             if (currentItems.some((item) => !oldIds.includes(item.taskId))) {
-              db.prepare(
+              (await db.prepare(
                 "UPDATE notifications SET snapshot=?,read_at=NULL,push_sent=0 WHERE id=?",
-              ).run(snapshot, String(existing.id));
+              ).run(snapshot, String(existing.id)));
             } else if (JSON.stringify(oldItems) !== JSON.stringify(currentItems)) {
-              db.prepare("UPDATE notifications SET snapshot=? WHERE id=?").run(
+              (await db.prepare("UPDATE notifications SET snapshot=? WHERE id=?").run(
                 snapshot,
                 String(existing.id),
-              );
+              ));
             }
           }
         }
         for (const [kind, items] of [["escalation", escalations], ["reminder", reminders]] as const) {
           if (!items.length)
-            db.prepare("DELETE FROM notifications WHERE user_id=? AND project_id=? AND kind=? AND substr(created_at,1,10)=?")
-              .run(user.id, p.id, kind, date);
+            (await db.prepare("DELETE FROM notifications WHERE user_id=? AND project_id=? AND kind=? AND substr(created_at,1,10)=?")
+              .run(user.id, p.id, kind, date));
         }
       }
       const visibleIds = new Set(projects.map((p) => p.id));
-      for (const row of db
+      for (const row of (await db
         .prepare("SELECT id,project_id FROM notifications WHERE user_id=?")
-        .all(user.id)) {
+        .all(user.id))) {
         if (!visibleIds.has(String(row.project_id)))
-          db.prepare("DELETE FROM notifications WHERE id=?").run(String(row.id));
+          (await db.prepare("DELETE FROM notifications WHERE id=?").run(String(row.id)));
       }
     }
-    db.exec("COMMIT");
+    (await db.exec("COMMIT"));
   } catch (error) {
-    db.exec("ROLLBACK");
+    (await db.exec("ROLLBACK"));
     throw error;
   }
 }
-export async function deliverPush(db: Database, timezone: string) {
+export async function deliverPush(db: RuntimeStore, timezone: string) {
   if (process.env.PUSH_ENABLED !== "true") return;
-  const rows = db
+  const rows = (await db
     .prepare(`SELECT n.id,n.user_id,n.project_id,n.kind,p.* FROM notifications n
     JOIN preferences p ON p.user_id=n.user_id WHERE n.push_sent=0 AND p.push=1 AND substr(n.created_at,1,10)=?`)
-    .all(today(timezone));
+    .all(today(timezone)));
   for (const row of rows) {
     const time = orgTime(timezone);
     const start = String(row.quiet_start),
@@ -189,9 +190,9 @@ export async function deliverPush(db: Database, timezone: string) {
       ((row.kind === "attention" || row.kind === "escalation" || row.kind === "reminder") && !row.urgent)
     )
       continue;
-    const devices = db
+    const devices = (await db
       .prepare("SELECT token FROM devices WHERE user_id=?")
-      .all(String(row.user_id));
+      .all(String(row.user_id)));
     if (!devices.length) continue;
     const response = await fetch("https://exp.host/--/api/v2/push/send", {
       method: "POST",
@@ -216,6 +217,6 @@ export async function deliverPush(db: Database, timezone: string) {
     const result = (await response.json()) as { data?: { status: string }[] };
     if (!result.data?.length || result.data.some((ticket) => ticket.status !== "ok"))
       throw new Error("Expo rejected a push ticket; verify the registered devices.");
-    db.prepare("UPDATE notifications SET push_sent=1 WHERE id=?").run(String(row.id));
+    (await db.prepare("UPDATE notifications SET push_sent=1 WHERE id=?").run(String(row.id)));
   }
 }

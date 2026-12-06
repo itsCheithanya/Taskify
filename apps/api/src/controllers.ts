@@ -24,9 +24,9 @@ interface OrbitRequest extends Request {
 @Injectable()
 export class SessionGuard implements CanActivate {
   constructor(private readonly service: OrbitService) {}
-  canActivate(context: ExecutionContext) {
+  async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<OrbitRequest>();
-    request.orbit = this.service.authenticate(request.headers.authorization);
+    request.orbit = await this.service.authenticate(request.headers.authorization);
     return true;
   }
 }

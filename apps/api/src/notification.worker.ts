@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { OnModuleDestroy, OnModuleInit } from "@nestjs/common";
-import type { Database } from "./database.ts";
+import type { RuntimeStore } from "./runtime-database.ts";
 import { DATABASE, WORKER_ENABLED, OrbitService } from "./orbit.service.ts";
 import { deliverPush, refreshInbox } from "./notifications.ts";
 
@@ -10,7 +10,7 @@ export class NotificationWorker implements OnModuleInit, OnModuleDestroy {
   private pending: Promise<void> | null = null;
   private readonly logger = new Logger(NotificationWorker.name);
   constructor(
-    @Inject(DATABASE) private readonly db: Database,
+    @Inject(DATABASE) private readonly db: RuntimeStore,
     @Inject(WORKER_ENABLED) private readonly enabled: boolean,
     private readonly service: OrbitService,
   ) {}
@@ -27,8 +27,10 @@ export class NotificationWorker implements OnModuleInit, OnModuleDestroy {
   }
   private async deliver() {
     try {
-      refreshInbox(this.db, this.service.timezone);
-      await deliverPush(this.db, this.service.timezone);
+      await this.db.runExclusive("notifications", async () => {
+        await refreshInbox(this.db, this.service.timezone);
+        await deliverPush(this.db, this.service.timezone);
+      });
     } catch (error) {
       this.logger.error(
         "Orbit notification worker failed",

@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/vercel.ts"],
+  "exclude": ["src/**/*.test.ts", "src/postgres-test-helpers.ts"]
+}

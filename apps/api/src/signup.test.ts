@@ -2,9 +2,10 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import type { INestApplication } from "@nestjs/common";
 import { createApp } from "./app.ts";
-import { openDatabase } from "./database.ts";
+import { createTestDatabase } from "./postgres-test-helpers.ts";
 
-const db = openDatabase(":memory:");
+const fixture = await createTestDatabase();
+const db = fixture.db;
 let app: INestApplication;
 let base: string;
 const password = "test-password-123";
@@ -33,6 +34,7 @@ before(async () => {
   base = `http://127.0.0.1:${address.port}`;
 });
 test("local browser preview is allowed without accepting arbitrary origins", async () => {
+  return db.runInContext(async () => {
   for (const [origin, allowed] of [
     ["http://localhost:8083", true],
     ["http://localhost:9999", false],
@@ -47,38 +49,47 @@ test("local browser preview is allowed without accepting arbitrary origins", asy
     });
     assert.equal(response.headers.get("access-control-allow-origin"), allowed ? origin : null);
   }
+
+  });
 });
 after(async () => {
   await app.close();
-  db.close();
+  await fixture.close();
 });
 test("signup validates email and password without a registration code", async () => {
+  return db.runInContext(async () => {
   assert.equal((await post("/signup", { ...account, email: "invalid" })).status, 400);
   assert.equal((await post("/signup", { ...account, password: "short" })).status, 400);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM users").get()?.n, 0);
+  assert.equal((await db.prepare("SELECT COUNT(*)::int AS n FROM users").get())?.n, 0);
+
+  });
 });
 test("first account is independent and can sign in", async () => {
+  return db.runInContext(async () => {
   assert.equal((await post("/signup", account)).status, 201);
-  const user = db.prepare("SELECT id,email,role,parent_id,password_hash FROM users").get()!;
+  const user = (await db.prepare("SELECT id,email,role,parent_id,password_hash FROM users").get())!;
   assert.equal(user.email, "owner@example.com");
   assert.equal(user.role, "employee");
   assert.equal(user.parent_id, null);
   assert.notEqual(user.password_hash, password);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM preferences WHERE user_id=?").get(String(user.id))?.n, 1);
+  assert.equal((await db.prepare("SELECT COUNT(*)::int AS n FROM preferences WHERE user_id=?").get(String(user.id)))?.n, 1);
   const login = await post("/login", { email: "OWNER@example.com", password });
   assert.equal(login.status, 200);
   assert.equal(typeof login.data.token, "string");
+
+  });
 });
 test("all subsequent accounts are independent and cannot choose a privileged role", async () => {
+  return db.runInContext(async () => {
   const member = { ...account, name: "Member", email: "member@example.com", role: "ceo" };
   process.env.SIGNUP_MANAGER_EMAIL = "missing@example.com";
   assert.equal((await post("/signup", member)).status, 201);
   delete process.env.SIGNUP_MANAGER_EMAIL;
   assert.equal((await post("/signup", account)).status, 409);
-  const user = db.prepare("SELECT id,role,parent_id FROM users WHERE email=?").get(member.email)!;
+  const user = (await db.prepare("SELECT id,role,parent_id FROM users WHERE email=?").get(member.email))!;
   assert.equal(user.role, "employee");
   assert.equal(user.parent_id, null);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM preferences WHERE user_id=?").get(String(user.id))?.n, 1);
+  assert.equal((await db.prepare("SELECT COUNT(*)::int AS n FROM preferences WHERE user_id=?").get(String(user.id)))?.n, 1);
   const login = await post("/login", { email: member.email, password });
   assert.equal(login.status, 200);
   const workspace = await fetch(`${base}/api/workspace`, {
@@ -92,13 +103,16 @@ test("all subsequent accounts are independent and cannot choose a privileged rol
   assert.equal((await post("/signup", { ...member, email: "another@example.com" })).status, 201);
   process.env.SIGNUP_MANAGER_EMAIL = "owner@example.com";
   assert.equal((await post("/signup", { ...member, email: "another2@example.com" })).status, 201);
+
+  });
 });
 
 test("each new account can create projects and tasks without accessing another account", async () => {
+  return db.runInContext(async () => {
   for (const email of ["owner@example.com", "member@example.com"]) {
     const login = await post("/login", { email, password });
     const token = String(login.data.token);
-    const user = db.prepare("SELECT id FROM users WHERE email=?").get(email)!;
+    const user = (await db.prepare("SELECT id FROM users WHERE email=?").get(email))!;
     const request = async (path: string, method: string, body?: unknown) => {
       const response = await fetch(`${base}/api${path}`, {
         method,
@@ -122,12 +136,15 @@ test("each new account can create projects and tasks without accessing another a
     assert.equal(tasks.length, 1);
     assert.equal(tasks[0]?.owner_id, user.id);
   }
+
+  });
 });
 
 test("reporting trees depend on relationships, not legacy role", async () => {
-  const parent = db.prepare("SELECT id FROM users WHERE email=?").get("owner@example.com")!;
-  const child = db.prepare("SELECT id FROM users WHERE email=?").get("member@example.com")!;
-  db.prepare("UPDATE users SET parent_id=? WHERE id=?").run(String(parent.id), String(child.id));
+  return db.runInContext(async () => {
+  const parent = (await db.prepare("SELECT id FROM users WHERE email=?").get("owner@example.com"))!;
+  const child = (await db.prepare("SELECT id FROM users WHERE email=?").get("member@example.com"))!;
+  (await db.prepare("UPDATE users SET parent_id=? WHERE id=?").run(String(parent.id), String(child.id)));
   try {
     const login = await post("/login", { email: "owner@example.com", password });
     const response = await fetch(`${base}/api/workspace`, {
@@ -137,6 +154,8 @@ test("reporting trees depend on relationships, not legacy role", async () => {
     assert.deepEqual(workspace.people.map((person) => person.id).sort(), [parent.id, child.id].sort());
     assert(workspace.tasks.some((task) => task.owner_id === child.id));
   } finally {
-    db.prepare("UPDATE users SET parent_id=NULL WHERE id=?").run(String(child.id));
+    (await db.prepare("UPDATE users SET parent_id=NULL WHERE id=?").run(String(child.id)));
   }
+
+  });
 });

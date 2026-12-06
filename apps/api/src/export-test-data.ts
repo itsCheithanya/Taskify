@@ -1,27 +1,28 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { openDatabase } from "./database.ts";
+import { openRuntimeDatabase } from "./runtime-database.ts";
 import type { Person, Phase } from "./database.ts";
 
 // Produces a human-readable JSON snapshot of the current demo organization, for manually
 // testing the sample accounts. This file documents data that
-// already lives in the SQLite database; the app never reads this JSON at runtime.
+// already lives in PostgreSQL; the app never reads this JSON at runtime.
 if (existsSync(".env")) process.loadEnvFile(".env");
-const db = openDatabase(process.env.DATABASE_PATH ?? "orbit.db");
+const db = await openRuntimeDatabase(undefined, { seed: false });
 try {
-  const people = db
+  await db.runInContext(async () => {
+  const people = (await db
     .prepare("SELECT id,name,email,username,role,title,team,parent_id FROM users ORDER BY id")
-    .all() as unknown as Person[];
-  const projects = db
+    .all()) as unknown as Person[];
+  const projects = (await db
     .prepare("SELECT id,name,owner_id,branch_id,due_date,phase FROM projects ORDER BY id")
-    .all() as unknown as {
+    .all()) as unknown as {
     id: string;
     name: string;
     owner_id: string;
     due_date: string;
     phase: Phase;
   }[];
-  const tasks = db.prepare("SELECT id,project_id,owner_id,phase FROM tasks").all() as unknown as {
+  const tasks = (await db.prepare("SELECT id,project_id,owner_id,phase FROM tasks").all()) as unknown as {
     id: string;
     project_id: string;
     owner_id: string;
@@ -32,7 +33,7 @@ try {
     const p = byId.get(id)!;
     return { id: p.id, name: p.name, username: p.username ?? null, title: p.title };
   };
-  const delegates = db.prepare("SELECT owner_id,delegate_id FROM delegates").all() as unknown as {
+  const delegates = (await db.prepare("SELECT owner_id,delegate_id FROM delegates").all()) as unknown as {
     owner_id: string;
     delegate_id: string;
   }[];
@@ -51,7 +52,7 @@ try {
     }));
   const output = {
     generatedAt: new Date().toISOString(),
-    note: "Dummy organization and project data for testing the three Folk personas. Generated from the local demo SQLite database (apps/api/orbit.db); the app itself reads live data from the database, not this file.",
+    note: "Dummy organization and project data for testing the three Folk personas. Generated from the PostgreSQL demo database; the app itself reads live data from the database, not this file.",
     personas: {
       folkHead: persona("ceo"),
       folkGuide: persona("alex"),
@@ -90,6 +91,7 @@ try {
   console.log(
     `Wrote ${output.projects.length} projects and ${output.leads.length} leads to ${target}`,
   );
+  });
 } finally {
-  db.close();
+  await db.close();
 }

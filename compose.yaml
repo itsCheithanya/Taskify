@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: docker.io/library/postgres:17
+    environment:
+      POSTGRES_USER: orbit
+      POSTGRES_PASSWORD: orbit-local-only
+      POSTGRES_DB: orbit
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - orbit-postgres-data:/var/lib/postgresql/data
+      - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/01-test-database.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orbit -d orbit"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+volumes:
+  orbit-postgres-data:

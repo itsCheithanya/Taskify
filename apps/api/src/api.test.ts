@@ -2,19 +2,14 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { INestApplication } from "@nestjs/common";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
-import { DatabaseSync } from "node:sqlite";
 import { createApp } from "./app.ts";
-import { openDatabase, seedDatabase } from "./database.ts";
+import { seedDatabase } from "./database.ts";
 import { deliverPush, refreshInbox } from "./notifications.ts";
+import { createTestDatabase } from "./postgres-test-helpers.ts";
 import { today } from "./scope.ts";
 
-const directory = mkdtempSync(join(tmpdir(), "orbit-test-"));
-const db = openDatabase(join(directory, "test.db"));
+const fixture = await createTestDatabase();
+const db = fixture.db;
 const password = "test-only-password-123";
 let server: Server;
 let app: INestApplication;
@@ -47,7 +42,7 @@ async function call<T>(path: string, user?: string, method = "GET", body?: unkno
   return { status: response.status, data: (await response.json()) as T };
 }
 before(async () => {
-  seedDatabase(db, password);
+  await db.runInContext(() => seedDatabase(db, password));
   app = await createApp(db, { now: () => new Date("2026-12-01T04:30:00Z") });
   await app.listen(0, "127.0.0.1");
   server = app.getHttpServer();
@@ -65,18 +60,21 @@ before(async () => {
 });
 after(async () => {
   await app.close();
-  db.close();
-  rmSync(directory, { recursive: true });
+  await fixture.close();
 });
 test("requires authentication and rejects bad credentials", async () => {
+  return db.runInContext(async () => {
   assert.equal((await call("/workspace")).status, 401);
   assert.equal(
     (await call("/login", undefined, "POST", { email: "ceo@orbit.demo", password: "wrong" }))
       .status,
     401,
   );
+
+  });
 });
 test("multiple reporting invitations require consent, prevent cycles, and revoke scope", async () => {
+  return db.runInContext(async () => {
   const workspace = async (id: string) => (await call<Omit<Workspace, "people"> & {
     reporting: { managers: { id: string }[]; incomingRequests: { id: string }[]; outgoingRequests: { id: string }[] };
     people: { id: string; parent_ids: string[] }[];
@@ -98,7 +96,7 @@ test("multiple reporting invitations require consent, prevent cycles, and revoke
     const root = await workspace("ceo");
     assert.deepEqual(root.people.find((p) => p.id === "leo")?.parent_ids.slice().sort(), ["alex", "jordan", "priya"]);
     assert.equal(new Set(root.tasks.map((t) => t.id)).size, root.tasks.length);
-    db.prepare("INSERT INTO delegates(owner_id,delegate_id,created_at) VALUES (?,?,?)").run("priya", "alex", "2026-01-01");
+    (await db.prepare("INSERT INTO delegates(owner_id,delegate_id,created_at) VALUES (?,?,?)").run("priya", "alex", "2026-01-01"));
     const switched = await call<{ token: string }>("/impersonate", "alex", "POST", { personId: "priya" });
     assert.equal(switched.status, 200);
     tokens.reportingImpersonation = switched.data.token;
@@ -121,28 +119,16 @@ test("multiple reporting invitations require consent, prevent cycles, and revoke
     assert.equal((await respond("leo", "priya", true)).status, 400);
     assert.equal((await call("/reporting/requests/leo", "priya", "DELETE")).status, 200);
   } finally {
-    db.prepare("DELETE FROM delegates WHERE owner_id='priya' AND delegate_id='alex'").run();
-    db.prepare("DELETE FROM reporting_requests WHERE user_id IN ('leo','priya')").run();
-    db.prepare("DELETE FROM reporting_links WHERE user_id IN ('leo','priya')").run();
+    (await db.prepare("DELETE FROM delegates WHERE owner_id='priya' AND delegate_id='alex'").run());
+    (await db.prepare("DELETE FROM reporting_requests WHERE user_id IN ('leo','priya')").run());
+    (await db.prepare("DELETE FROM reporting_links WHERE user_id IN ('leo','priya')").run());
   }
+
+  });
 });
-test("upgrading v6 preserves legacy reporting links", () => {
-  const path = join(directory, "reporting-upgrade.db");
-  const old = openDatabase(path);
-  seedDatabase(old, password);
-  old.exec("DROP TABLE reporting_requests; DROP TABLE reporting_links; PRAGMA user_version=6");
-  old.close();
-  const upgraded = openDatabase(path);
-  try {
-    assert.equal(upgraded.prepare("PRAGMA user_version").get()?.user_version, 7);
-    assert.equal(upgraded.prepare("SELECT parent_id FROM users WHERE id='leo'").get()?.parent_id, "alex");
-    assert.equal(upgraded.prepare("SELECT COUNT(*) AS n FROM reporting_links").get()?.n, 0);
-    assert.equal(upgraded.prepare("SELECT COUNT(*) AS n FROM reporting_requests").get()?.n, 0);
-  } finally {
-    upgraded.close();
-  }
-});
+
 test("seeded company snapshot matches the design exactly", async () => {
+  return db.runInContext(async () => {
   const { data } = await call<Workspace>("/workspace", "ceo");
   assert.deepEqual(data.summary, {
     total: 128,
@@ -164,8 +150,11 @@ test("seeded company snapshot matches the design exactly", async () => {
     blocked: 2,
     overdue: 4,
   });
+
+  });
 });
 test("manager sees descendants, not sibling projects, people or aggregate counts", async () => {
+  return db.runInContext(async () => {
   const { data } = await call<Workspace>("/workspace", "alex");
   assert.deepEqual(data.projects.find((p) => p.id === "orion")?.summary, {
     total: 24,
@@ -189,16 +178,22 @@ test("manager sees descendants, not sibling projects, people or aggregate counts
     (await call(`/tasks/${siblingTask.id}/comments`, "alex", "POST", { message: "no" })).status,
     404,
   );
+
+  });
 });
 test("employee is limited to own assignments, including project context and writes", async () => {
+  return db.runInContext(async () => {
   const { data } = await call<Workspace>("/workspace", "leo");
   assert(data.tasks.every((t) => t.owner_id === "leo"));
   assert.equal(data.people.length, 1);
   assert.equal(data.projects.find((p) => p.id === "orion")?.summary.total, 3);
   assert.equal((await call("/tasks", "leo", "POST", {})).status, 400);
   assert.equal((await call("/projects", "leo", "POST", {})).status, 400);
+
+  });
 });
 test("Folk persona usernames authenticate case-insensitively with the correct reporting scope", async () => {
+  return db.runInContext(async () => {
   for (const [username, id, role] of [
     ["folk.head", "ceo", "ceo"],
     ["folk.guide", "alex", "manager"],
@@ -222,8 +217,11 @@ test("Folk persona usernames authenticate case-insensitively with the correct re
     assert.deepEqual(own.people, existing.people);
     if (role === "employee") assert(own.tasks.every((task) => task.owner_id === id));
   }
+
+  });
 });
 test("blocked reason validation, optimistic concurrency, completion actor and activity persist", async () => {
+  return db.runInContext(async () => {
   assert.equal(
     (await call("/tasks/OR-024", "leo", "PATCH", { phase: "Blocked", blocker: "", version: 1 }))
       .status,
@@ -250,8 +248,11 @@ test("blocked reason validation, optimistic concurrency, completion actor and ac
     (await call("/tasks/OR-024/comments", "leo", "POST", { message: "Schema reviewed." })).status,
     201,
   );
+
+  });
 });
 test("creation enforces both caller scope and owning branch, and validates real dates", async () => {
+  return db.runInContext(async () => {
   const input = {
     title: "Test assignment",
     project_id: "orion",
@@ -268,8 +269,11 @@ test("creation enforces both caller scope and owning branch, and validates real 
   assert.equal(created.status, 201);
   assert.equal((await call(`/tasks/${created.data.id}`, "leo")).status, 404);
   assert.equal((await call(`/tasks/${created.data.id}`, "alex")).status, 200);
+
+  });
 });
 test("editing task fields enforces scope, preserves concurrency and updates activity", async () => {
+  return db.runInContext(async () => {
   const projectA = await call<{ id: string }>("/projects", "alex", "POST", { name: "Edit source", owner_id: "alex", due_date: "2027-01-01" });
   const projectB = await call<{ id: string }>("/projects", "alex", "POST", { name: "Edit destination", owner_id: "nina", due_date: "2027-01-01" });
   const created = await call<{ id: string }>("/tasks", "alex", "POST", {
@@ -300,14 +304,17 @@ test("editing task fields enforces scope, preserves concurrency and updates acti
   assert.equal((await call(`/tasks/${id}`, "nina")).status, 200);
   assert.equal((await patch({ version: 1, title: "Stale" })).status, 409);
   assert.equal((await patch({ version: 2, phase: "Done" })).status, 200);
-  const completed = db.prepare("SELECT completed_at,completed_by FROM tasks WHERE id=?").get(id)!;
+  const completed = (await db.prepare("SELECT completed_at,completed_by FROM tasks WHERE id=?").get(id))!;
   assert(completed.completed_at);
   assert.equal((await patch({ version: 3, description: "Changed after completion" })).status, 200);
-  assert.deepEqual(db.prepare("SELECT completed_at,completed_by FROM tasks WHERE id=?").get(id), completed);
+  assert.deepEqual((await db.prepare("SELECT completed_at,completed_by FROM tasks WHERE id=?").get(id)), completed);
   assert.equal((await patch({ version: 4, phase: "In progress" })).status, 200);
-  assert.equal(db.prepare("SELECT completed_at FROM tasks WHERE id=?").get(id)?.completed_at, null);
+  assert.equal((await db.prepare("SELECT completed_at FROM tasks WHERE id=?").get(id))?.completed_at, null);
+
+  });
 });
 test("editing an overdue task refreshes escalation details and removes resolved escalation", async () => {
+  return db.runInContext(async () => {
   const project = await call<{ id: string }>("/projects", "alex", "POST", { name: "Escalation edit", owner_id: "alex", due_date: "2027-01-01" });
   const created = await call<{ id: string }>("/tasks", "alex", "POST", { title: "Original overdue", project_id: project.data.id, owner_id: "leo", due_date: "2026-01-01" });
   const notice = async () => (await call<{ notifications: { project_id: string; kind: string; escalations: { title: string; dueDate: string }[] }[] }>("/inbox", "alex")).data.notifications.find((item) => item.project_id === project.data.id && item.kind === "escalation");
@@ -316,8 +323,11 @@ test("editing an overdue task refreshes escalation details and removes resolved 
   assert.deepEqual([(await notice())?.escalations[0]?.title, (await notice())?.escalations[0]?.dueDate], ["Revised overdue", "2026-02-01"]);
   assert.equal((await call(`/tasks/${created.data.id}`, "alex", "PATCH", { version: 2, due_date: "2027-01-01" })).status, 200);
   assert.equal(await notice(), undefined);
+
+  });
 });
 test("project owner can change status while other viewers see scoped status", async () => {
+  return db.runInContext(async () => {
   const input = { name: "Independent project", owner_id: "alex", due_date: "2026-12-20" };
   const created = await call<{ id: string }>("/projects", "alex", "POST", input);
   assert.equal(created.status, 201);
@@ -335,9 +345,12 @@ test("project owner can change status while other viewers see scoped status", as
     .data;
   assert.equal(company.projects.find((p) => p.id === created.data.id)?.phase, "Not started");
   assert.equal(branch.projects.find((p) => p.id === created.data.id)?.phase, "Done");
+
+  });
 });
 test("inbox groups are scoped, deduplicated and unread state belongs to recipient", async () => {
-  refreshInbox(db, "Asia/Kolkata", new Date("2026-12-01T04:30:00Z"));
+  return db.runInContext(async () => {
+  await refreshInbox(db, "Asia/Kolkata", new Date("2026-12-01T04:30:00Z"));
   const { data } = await call<{
     notifications: { id: string; project_id: string; summary: Summary }[];
   }>("/inbox", "alex");
@@ -348,7 +361,7 @@ test("inbox groups are scoped, deduplicated and unread state belongs to recipien
     (await call<{ notifications: unknown[] }>("/inbox", "alex")).data.notifications.length,
     count,
   );
-  db.prepare("UPDATE preferences SET daily_time='09:30' WHERE user_id='alex'").run();
+  (await db.prepare("UPDATE preferences SET daily_time='09:30' WHERE user_id='alex'").run());
   assert.equal(
     (await call<{ notifications: unknown[] }>("/inbox", "alex")).data.notifications.length,
     count,
@@ -357,11 +370,14 @@ test("inbox groups are scoped, deduplicated and unread state belongs to recipien
   const id = data.notifications[0]!.id;
   assert.equal((await call(`/inbox/${id}`, "leo", "PATCH")).status, 404);
   assert.equal((await call(`/inbox/${id}`, "alex", "PATCH")).status, 200);
+
+  });
 });
 test("reporting changes immediately remove tasks and stale notification snapshots", async () => {
+  return db.runInContext(async () => {
   const old = (await call<Workspace>("/workspace", "alex")).data;
   const ninaTask = old.tasks.find((t) => t.owner_id === "nina")!;
-  db.prepare("UPDATE users SET parent_id='priya' WHERE id='nina'").run();
+  (await db.prepare("UPDATE users SET parent_id='priya' WHERE id='nina'").run());
   assert.equal((await call(`/tasks/${ninaTask.id}`, "alex")).status, 404);
   const current = (await call<Workspace>("/workspace", "alex")).data;
   assert(!current.tasks.some((t) => t.owner_id === "nina"));
@@ -374,17 +390,20 @@ test("reporting changes immediately remove tasks and stale notification snapshot
       .filter((n) => n.project_id === "orion")
       .every((n) => n.summary.total === orion.summary.total),
   );
-  db.prepare("UPDATE users SET parent_id='alex' WHERE id='nina'").run();
+  (await db.prepare("UPDATE users SET parent_id='alex' WHERE id='nina'").run());
+
+  });
 });
 test("reassignment removes stale inbox snapshots, not only task details", async () => {
-  refreshInbox(db, "Asia/Kolkata");
-  const task = db.prepare("SELECT id FROM tasks WHERE owner_id='leo' LIMIT 1").get()!;
-  db.prepare("UPDATE tasks SET owner_id='nina' WHERE id=?").run(String(task.id));
+  return db.runInContext(async () => {
+  await refreshInbox(db, "Asia/Kolkata");
+  const task = (await db.prepare("SELECT id FROM tasks WHERE owner_id='leo' LIMIT 1").get())!;
+  (await db.prepare("UPDATE tasks SET owner_id='nina' WHERE id=?").run(String(task.id)));
   const inbox = await call<{ notifications: { project_id: string; summary: Summary }[] }>(
     "/inbox",
     "leo",
   );
-  const row = db.prepare("SELECT project_id FROM tasks WHERE id=?").get(String(task.id))!;
+  const row = (await db.prepare("SELECT project_id FROM tasks WHERE id=?").get(String(task.id)))!;
   const workspace = (await call<Workspace>("/workspace", "leo")).data;
   assert(
     inbox.data.notifications
@@ -396,8 +415,11 @@ test("reassignment removes stale inbox snapshots, not only task details", async 
       ),
   );
   assert.equal((await call(`/tasks/${task.id}`, "leo")).status, 404);
+
+  });
 });
 test("a new blocker reopens its existing project group without spamming new groups", async () => {
+  return db.runInContext(async () => {
   const before = (
     await call<{ notifications: { id: string; project_id: string; kind: string }[] }>(
       "/inbox",
@@ -406,11 +428,11 @@ test("a new blocker reopens its existing project group without spamming new grou
   ).data.notifications;
   const group = before.find((n) => n.project_id === "orion" && n.kind === "attention")!;
   await call(`/inbox/${group.id}`, "alex", "PATCH");
-  const task = db
+  const task = (await db
     .prepare(
       "SELECT id,version FROM tasks WHERE owner_id='alex' AND project_id='orion' AND phase='Done' LIMIT 1",
     )
-    .get()!;
+    .get())!;
   assert.equal(
     (
       await call(`/tasks/${task.id}`, "alex", "PATCH", {
@@ -428,83 +450,13 @@ test("a new blocker reopens its existing project group without spamming new grou
   ).data.notifications;
   assert.equal(after.filter((n) => n.project_id === "orion" && n.kind === "attention").length, 1);
   assert.equal(after.find((n) => n.id === group.id)?.read_at, null);
+
+  });
 });
-test("saved work survives a new database connection", async () => {
-  const second = openDatabase(join(directory, "test.db"));
-  try {
-    const task = second.prepare("SELECT phase,completed_by FROM tasks WHERE id='OR-024'").get()!;
-    assert.equal(task.phase, "Done");
-    assert.equal(task.completed_by, "leo");
-  } finally {
-    second.close();
-  }
-});
-test("account provisioning allows a reporting parent regardless of legacy role", () => {
-  const path = join(directory, "provision.db");
-  const run = (args: string[]) =>
-    spawnSync(
-      process.execPath,
-      [fileURLToPath(new URL("./create-user.js", import.meta.url)), ...args],
-      {
-        env: { ...process.env, DATABASE_PATH: path, ORBIT_NEW_USER_PASSWORD: password },
-        encoding: "utf8",
-      },
-    );
-  assert.equal(
-    run([
-      "--name",
-      "Test CEO",
-      "--email",
-      "ceo@example.com",
-      "--role",
-      "ceo",
-      "--title",
-      "CEO",
-      "--team",
-      "Company",
-    ]).status,
-    0,
-  );
-  assert.equal(
-    run([
-      "--name",
-      "Test Employee",
-      "--email",
-      "employee@example.com",
-      "--role",
-      "employee",
-      "--title",
-      "Engineer",
-      "--team",
-      "Engineering",
-      "--manager",
-      "ceo@example.com",
-    ]).status,
-    0,
-  );
-  const invalid = run([
-    "--name",
-    "Invalid Child",
-    "--email",
-    "child@example.com",
-    "--role",
-    "employee",
-    "--title",
-    "Engineer",
-    "--team",
-    "Engineering",
-    "--manager",
-    "employee@example.com",
-  ]);
-  assert.equal(invalid.status, 0);
-  const provisioned = openDatabase(path);
-  try {
-    assert.equal(provisioned.prepare("SELECT COUNT(*) AS n FROM users").get()?.n, 3);
-  } finally {
-    provisioned.close();
-  }
-});
+
+
 test("preferences validate times and project access, and logout revokes the session", async () => {
+  return db.runInContext(async () => {
   const prefs = {
     daily_time: "09:00",
     push: false,
@@ -529,8 +481,11 @@ test("preferences validate times and project access, and logout revokes the sess
   );
   assert.equal((await call("/logout", "jordan", "POST")).status, 200);
   assert.equal((await call("/workspace", "jordan")).status, 401);
+
+  });
 });
 test("Kanban creation validates the starting column and persists blockers, completion and activity", async () => {
+  return db.runInContext(async () => {
   const input = {
     title: "Kanban assignment",
     project_id: "orion",
@@ -561,48 +516,18 @@ test("Kanban creation validates the starting column and persists blockers, compl
     assert.equal(detail.data.task.completed_at !== null, phase === "Done");
     assert(detail.data.activity.some((item) => item.message.includes(`Created task in ${phase}.`)));
   }
+
+  });
 });
-test("username migration preserves existing version-2 accounts, credentials and work", () => {
-  const path = join(directory, "legacy.db");
-  const legacy = openDatabase(path);
-  seedDatabase(legacy, password);
-  const originalHash = legacy
-    .prepare("SELECT password_hash FROM users WHERE id='ceo'")
-    .get()?.password_hash;
-  const originalTask = legacy
-    .prepare("SELECT phase,blocker,owner_id FROM tasks WHERE id='OR-024'")
-    .get();
-  legacy.exec(
-    "DROP INDEX users_username; ALTER TABLE users DROP COLUMN username; PRAGMA user_version=2",
-  );
-  legacy.close();
-  const migrated = openDatabase(path);
-  try {
-    assert.equal(migrated.prepare("SELECT COUNT(*) AS n FROM tasks").get()?.n, 128);
-    assert.equal(
-      migrated.prepare("SELECT password_hash FROM users WHERE id='ceo'").get()?.password_hash,
-      originalHash,
-    );
-    assert.deepEqual(
-      migrated.prepare("SELECT phase,blocker,owner_id FROM tasks WHERE id='OR-024'").get(),
-      originalTask,
-    );
-    migrated.prepare("UPDATE users SET username='folk.head' WHERE id='ceo'").run();
-    assert.throws(
-      () => migrated.prepare("UPDATE users SET username='folk.head' WHERE id='alex'").run(),
-      /UNIQUE constraint/,
-    );
-  } finally {
-    migrated.close();
-  }
-});
+
 test("deadline escalation alerts reporting managers up the tree, never the assignee themselves", async () => {
-  refreshInbox(db, "Asia/Kolkata", new Date("2026-12-01T04:30:00Z"));
-  const overdueOwned = db
+  return db.runInContext(async () => {
+  await refreshInbox(db, "Asia/Kolkata", new Date("2026-12-01T04:30:00Z"));
+  const overdueOwned = (await db
     .prepare(
       "SELECT id,project_id FROM tasks WHERE owner_id='leo' AND phase!='Done' AND due_date<'2026-12-01'",
     )
-    .all() as { id: string; project_id: string }[];
+    .all()) as { id: string; project_id: string }[];
   assert(overdueOwned.length, "Seed data must include overdue work owned by leo for this test");
   interface Escalation {
     taskId: string;
@@ -637,7 +562,7 @@ test("deadline escalation alerts reporting managers up the tree, never the assig
     ),
     "The escalation must reach every ancestor up the reporting tree, not only the direct manager",
   );
-  const task = db.prepare("SELECT id,version FROM tasks WHERE id=?").get(overdueOwned[0]!.id)!;
+  const task = (await db.prepare("SELECT id,version FROM tasks WHERE id=?").get(overdueOwned[0]!.id))!;
   assert.equal(
     (
       await call(`/tasks/${task.id}`, "leo", "PATCH", {
@@ -647,9 +572,12 @@ test("deadline escalation alerts reporting managers up the tree, never the assig
     ).status,
     200,
   );
-  refreshInbox(db, "Asia/Kolkata", new Date("2026-12-01T04:30:00Z"));
+  await refreshInbox(db, "Asia/Kolkata", new Date("2026-12-01T04:30:00Z"));
+
+  });
 });
 test("overdue reminders reach assignees and managers separately and clear when resolved", async () => {
+  return db.runInContext(async () => {
   const project = await call<{ id: string }>("/projects", "alex", "POST", {
     name: "Reminder project", owner_id: "alex", due_date: "2027-01-01",
   });
@@ -681,9 +609,12 @@ test("overdue reminders reach assignees and managers separately and clear when r
   assert.equal((await call(`/tasks/${future.data.id}`, "alex", "PATCH", { version: 2, due_date: "2027-01-01" })).status, 200);
   assert(!(await inbox("leo")).some((n) => n.kind === "reminder" && n.project_id === project.data.id));
   assert(!(await inbox("alex")).some((n) => n.kind === "escalation" && n.project_id === project.data.id));
+
+  });
 });
 test("each accepted reporting parent receives escalation without notifying unrelated accounts", async () => {
-  db.prepare("INSERT INTO reporting_links(user_id,manager_id,created_at) VALUES (?,?,?)").run("leo", "priya", "2026-01-01");
+  return db.runInContext(async () => {
+  (await db.prepare("INSERT INTO reporting_links(user_id,manager_id,created_at) VALUES (?,?,?)").run("leo", "priya", "2026-01-01"));
   try {
     const project = await call<{ id: string }>("/projects", "alex", "POST", { name: "Multi-manager alert", owner_id: "alex", due_date: "2027-01-01" });
     const task = await call<{ id: string }>("/tasks", "alex", "POST", { title: "Shared report overdue", project_id: project.data.id, owner_id: "leo", due_date: "2026-01-01" });
@@ -694,23 +625,28 @@ test("each accepted reporting parent receives escalation without notifying unrel
     const unrelated = (await call<{ notifications: { project_id: string }[] }>("/inbox", "nina")).data;
     assert(!unrelated.notifications.some((n) => n.project_id === project.data.id));
   } finally {
-    db.prepare("DELETE FROM reporting_links WHERE user_id='leo' AND manager_id='priya'").run();
+    (await db.prepare("DELETE FROM reporting_links WHERE user_id='leo' AND manager_id='priya'").run());
   }
+
+  });
 });
 test("overdue reminder push uses a generic message and respects preferences", async () => {
-  const isolated = openDatabase(":memory:");
-  seedDatabase(isolated, password);
+  return db.runInContext(async () => {
+  const isolatedFixture = await createTestDatabase();
+  const isolated = isolatedFixture.db;
   const oldSetting = process.env.PUSH_ENABLED;
   const originalFetch = globalThis.fetch;
   const bodies: string[] = [];
   try {
+    await isolated.runInContext(async () => {
+    await seedDatabase(isolated, password);
     process.env.PUSH_ENABLED = "true";
     const now = today("Asia/Kolkata");
-    isolated.prepare("UPDATE tasks SET due_date='2000-01-01',phase='Not started' WHERE id='OR-024'").run();
-    isolated.prepare("UPDATE preferences SET push=1,urgent=1,quiet_start='00:00',quiet_end='00:00' WHERE user_id='leo'").run();
-    isolated.prepare("INSERT INTO devices(token,user_id) VALUES (?,?)").run("ExpoPushToken[test-device]", "leo");
-    refreshInbox(isolated, "Asia/Kolkata");
-    isolated.prepare("UPDATE notifications SET push_sent=1 WHERE kind<>'reminder' OR user_id<>'leo' OR substr(created_at,1,10)<>?").run(now);
+    (await isolated.prepare("UPDATE tasks SET due_date='2000-01-01',phase='Not started' WHERE id='OR-024'").run());
+    (await isolated.prepare("UPDATE preferences SET push=1,urgent=1,quiet_start='00:00',quiet_end='00:00' WHERE user_id='leo'").run());
+    (await isolated.prepare("INSERT INTO devices(token,user_id) VALUES (?,?)").run("ExpoPushToken[test-device]", "leo"));
+    await refreshInbox(isolated, "Asia/Kolkata");
+    (await isolated.prepare("UPDATE notifications SET push_sent=1 WHERE kind<>'reminder' OR user_id<>'leo' OR substr(created_at,1,10)<>?").run(now));
     globalThis.fetch = async (_url, init) => {
       bodies.push(String(init?.body));
       return new Response(JSON.stringify({ data: [{ status: "ok" }] }), { status: 200 });
@@ -721,21 +657,25 @@ test("overdue reminder push uses a generic message and respects preferences", as
     const count = bodies.length;
     await deliverPush(isolated, "Asia/Kolkata");
     assert.equal(bodies.length, count);
-    isolated.prepare("UPDATE notifications SET push_sent=0 WHERE kind='reminder' AND user_id='leo' AND project_id='orion'").run();
-    isolated.prepare("UPDATE preferences SET urgent=0 WHERE user_id='leo'").run();
+    (await isolated.prepare("UPDATE notifications SET push_sent=0 WHERE kind='reminder' AND user_id='leo' AND project_id='orion'").run());
+    (await isolated.prepare("UPDATE preferences SET urgent=0 WHERE user_id='leo'").run());
     await deliverPush(isolated, "Asia/Kolkata");
     assert.equal(bodies.length, count);
-    isolated.prepare("UPDATE preferences SET urgent=1,muted_projects='[\"orion\"]' WHERE user_id='leo'").run();
+    (await isolated.prepare("UPDATE preferences SET urgent=1,muted_projects='[\"orion\"]' WHERE user_id='leo'").run());
     await deliverPush(isolated, "Asia/Kolkata");
     assert.equal(bodies.length, count);
+    });
   } finally {
     globalThis.fetch = originalFetch;
     if (oldSetting === undefined) delete process.env.PUSH_ENABLED;
     else process.env.PUSH_ENABLED = oldSetting;
-    isolated.close();
+    await isolatedFixture.close();
   }
+
+  });
 });
 test("accepted delegate access opens the other person's reporting tree", async () => {
+  return db.runInContext(async () => {
   const headWorkspace = (await call<{ user: { id: string }; people: { id: string }[] }>("/workspace", "ceo")).data;
   assert.equal(headWorkspace.user.id, "ceo");
   assert.equal((await call("/delegates", "ceo", "POST", { identity: "folk.guide" })).status, 201);
@@ -797,14 +737,17 @@ test("accepted delegate access opens the other person's reporting tree", async (
     200,
     "Ending an impersonation session must not sign the real account out of its own session",
   );
-  const devices = db.prepare("SELECT COUNT(*) AS n FROM devices WHERE user_id='alex'").get();
+  const devices = (await db.prepare("SELECT COUNT(*)::int AS n FROM devices WHERE user_id='alex'").get());
   assert.equal(
     devices?.n,
     1,
     "Stopping an impersonation session must never wipe the real account's own devices",
   );
+
+  });
 });
 test("viewers request access to a user's tree and only the owner can approve", async () => {
+  return db.runInContext(async () => {
   const request = (identity: string) => call("/delegates/access-requests", "leo", "POST", { identity });
   assert.equal((await request("missing@example.com")).status, 404);
   assert.equal((await request("folk.member")).status, 400);
@@ -835,28 +778,12 @@ test("viewers request access to a user's tree and only the owner can approve", a
   assert.deepEqual(actual.tasks.map((t) => t.id).sort(), expected.tasks.map((t) => t.id).sort());
   assert.equal((await call("/delegates/leo", "alex", "DELETE")).status, 200);
   assert.equal((await fetch(`${base}/api/workspace`, { headers: { Authorization: `Bearer ${switched.data.token}` } })).status, 401);
+
+  });
 });
-test("upgrading version 5 preserves existing grants and pending invitations", () => {
-  const path = join(directory, "version5.db");
-  const old = openDatabase(path);
-  seedDatabase(old, password);
-  old.prepare("INSERT INTO delegates(owner_id,delegate_id,created_at) VALUES (?,?,?)")
-    .run("ceo", "alex", "2026-01-01");
-  old.prepare("INSERT INTO delegate_requests(owner_id,delegate_id,created_at) VALUES (?,?,?)")
-    .run("ceo", "leo", "2026-01-01");
-  old.exec("DROP TABLE impersonation_requests; PRAGMA user_version=5");
-  old.close();
-  const upgraded = openDatabase(path);
-  try {
-    assert.equal(upgraded.prepare("PRAGMA user_version").get()?.user_version, 7);
-    assert.equal(upgraded.prepare("SELECT COUNT(*) AS n FROM delegates").get()?.n, 1);
-    assert.equal(upgraded.prepare("SELECT COUNT(*) AS n FROM delegate_requests").get()?.n, 1);
-    assert.equal(upgraded.prepare("SELECT COUNT(*) AS n FROM impersonation_requests").get()?.n, 0);
-  } finally {
-    upgraded.close();
-  }
-});
+
 test("only a person's own real identity can manage who may view their workspace on their behalf", async () => {
+  return db.runInContext(async () => {
   assert.equal((await call("/delegates", "leo", "POST", { identity: "missing@example.com" })).status, 404);
   assert.equal((await call("/delegates", "leo", "POST", { identity: "folk.member" })).status, 400);
   assert.equal((await call("/delegates", "leo", "POST", { identity: "FOLK.HEAD" })).status, 201);
@@ -905,36 +832,6 @@ test("only a person's own real identity can manage who may view their workspace 
     403,
     "Revoked delegate access must no longer allow impersonation",
   );
-});
-test("upgrading old grants requires acceptance and ends old delegated sessions", () => {
-  const path = join(directory, "old-delegates.db");
-  const old = openDatabase(path);
-  seedDatabase(old, password);
-  old.prepare("INSERT INTO delegates(owner_id,delegate_id,created_at) VALUES (?,?,?)")
-    .run("ceo", "alex", "2026-01-01");
-  old.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,impersonator_id) VALUES (?,?,?,?)")
-    .run("old-session", "ceo", "2099-01-01", "alex");
-  old.exec("PRAGMA user_version=4");
-  old.close();
-  const upgraded = openDatabase(path);
-  try {
-    assert.equal(upgraded.prepare("SELECT COUNT(*) AS n FROM delegates").get()?.n, 0);
-    assert.equal(upgraded.prepare("SELECT COUNT(*) AS n FROM delegate_requests WHERE owner_id='ceo' AND delegate_id='alex'").get()?.n, 1);
-    assert.equal(upgraded.prepare("SELECT COUNT(*) AS n FROM sessions WHERE token_hash='old-session'").get()?.n, 0);
-  } finally {
-    upgraded.close();
-  }
-});
-test("opening a newer SQLite schema never changes its version", () => {
-  const path = join(directory, "newer-schema.db");
-  const newer = openDatabase(path);
-  newer.exec("PRAGMA user_version=8");
-  newer.close();
-  assert.throws(() => openDatabase(path), /Unsupported SQLite schema version: 8/);
-  const readOnly = new DatabaseSync(path, { readOnly: true });
-  try {
-    assert.equal(readOnly.prepare("PRAGMA user_version").get()?.user_version, 8);
-  } finally {
-    readOnly.close();
-  }
+
+  });
 });

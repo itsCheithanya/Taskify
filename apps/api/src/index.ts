@@ -1,10 +1,9 @@
-import { openDatabase, seedDatabase } from "./database.ts";
+import { openRuntimeDatabase } from "./runtime-database.ts";
 import { createApp } from "./app.ts";
 import { existsSync } from "node:fs";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
-const db = openDatabase(process.env.DATABASE_PATH ?? "orbit.db");
-if (process.env.SEED_DEMO === "true") seedDatabase(db, process.env.DEMO_PASSWORD ?? "");
+const db = await openRuntimeDatabase();
 const port = Number(process.env.PORT ?? 4000);
 const app = await createApp(db, { worker: true });
 await app.listen(port, process.env.HOST ?? "0.0.0.0");
@@ -13,8 +12,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     void app
       .close()
-      .then(() => {
-        db.close();
+      .then(async () => {
+        await db.close();
         process.exit(0);
       })
       .catch((error) => {

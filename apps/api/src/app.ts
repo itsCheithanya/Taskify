@@ -7,7 +7,7 @@ import type { Response } from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import type { Database } from "./database.ts";
+import type { RuntimeStore } from "./runtime-database.ts";
 import {
   AuthController,
   DelegatesController,
@@ -55,7 +55,7 @@ class ApiExceptionFilter implements ExceptionFilter {
 }
 @Module({})
 export class OrbitModule {
-  static register(db: Database, options: { now?: () => Date; worker?: boolean }): DynamicModule {
+  static register(db: RuntimeStore, options: { now?: () => Date; worker?: boolean }): DynamicModule {
     return {
       module: OrbitModule,
       controllers: [
@@ -80,10 +80,18 @@ export class OrbitModule {
   }
 }
 export async function createApp(
-  db: Database,
+  db: RuntimeStore,
   options: { now?: () => Date; worker?: boolean } = {},
 ) {
-  const app = await NestFactory.create(OrbitModule.register(db, options), { bodyParser: false });
+  const store = db;
+  const app = await NestFactory.create(OrbitModule.register(store, options), { bodyParser: false });
+  app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
+    void store.runInContext(() => new Promise<void>((resolve) => {
+      res.once("finish", resolve);
+      res.once("close", resolve);
+      next();
+    })).catch(next);
+  });
   app.use(helmet());
   app.enableCors({
     origin: (process.env.WEB_ORIGINS ?? "http://localhost:8081,http://localhost:8082,http://localhost:8083").split(","),

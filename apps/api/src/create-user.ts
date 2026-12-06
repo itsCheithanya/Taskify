@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { hashPassword, openDatabase } from "./database.ts";
+import { hashPassword } from "./database.ts";
+import { openRuntimeDatabase } from "./runtime-database.ts";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 const { values } = parseArgs({
@@ -26,16 +27,17 @@ const input = z
     password: z.string().min(12).max(256),
   })
   .parse({ ...values, password: process.env.ORBIT_NEW_USER_PASSWORD });
-const db = openDatabase(process.env.DATABASE_PATH ?? "orbit.db");
+const db = await openRuntimeDatabase(undefined, { seed: false });
 try {
+  await db.runInContext(async () => {
   const manager = input.manager
-    ? db.prepare("SELECT id,role FROM users WHERE email=?").get(input.manager.toLowerCase())
+    ? (await db.prepare("SELECT id,role FROM users WHERE email=?").get(input.manager.toLowerCase()))
     : undefined;
   if (input.manager && !manager) throw new Error("Provide an existing reporting parent email.");
   const id = randomUUID();
-  db.exec("BEGIN");
+  (await db.exec("BEGIN"));
   try {
-    db.prepare(
+    (await db.prepare(
       "INSERT INTO users(id,name,email,password_hash,role,title,team,parent_id) VALUES (?,?,?,?,?,?,?,?)",
     ).run(
       id,
@@ -46,14 +48,15 @@ try {
       input.title,
       input.team,
       manager ? String(manager.id) : null,
-    );
-    db.prepare("INSERT INTO preferences(user_id) VALUES (?)").run(id);
-    db.exec("COMMIT");
+    ));
+    (await db.prepare("INSERT INTO preferences(user_id) VALUES (?)").run(id));
+    (await db.exec("COMMIT"));
   } catch (error) {
-    db.exec("ROLLBACK");
+    (await db.exec("ROLLBACK"));
     throw error;
   }
   console.log(`Created account ${input.email}.`);
+  });
 } finally {
-  db.close();
+  await db.close();
 }

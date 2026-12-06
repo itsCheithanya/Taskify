@@ -6,7 +6,7 @@ This document describes the **current implementation**, not a proposed productio
 
 Orbit is a project and task management app with a reporting-tree view. People can manage work within their authorized reporting subtree and, with consent, temporarily work from another person's perspective. The same application supports web, Android and iOS through a shared React Native / Expo client.
 
-The backend is a NestJS API backed by **SQLite**. PostgreSQL support is limited to a staging importer; the API cannot run against PostgreSQL yet. This is an MVP rather than a complete multi-tenant production system.
+The backend is a NestJS API backed exclusively by **PostgreSQL**, for both local development and Vercel serverless hosting. This is an MVP rather than a complete multi-tenant production system.
 
 ## 2. System architecture
 
@@ -14,12 +14,12 @@ The backend is a NestJS API backed by **SQLite**. PostgreSQL support is limited 
 flowchart LR
     U[User] --> C[Expo client: web, Android, iOS]
     C -->|HTTPS or local development HTTP / JSON| A[NestJS API]
-    A --> D[(SQLite database)]
-    A --> W[Notification worker]
-    W --> D
+    A --> S[Async runtime store]
+    S --> P[(Persistent PostgreSQL: local Podman or managed Neon)]
+    A --> W[Local worker or protected scheduled job]
+    G[Optional external scheduler] -->|Authenticated production request| A
+    W --> S
     W -. optional push .-> E[Expo Push Service]
-    D -. one-time staging snapshot .-> I[PostgreSQL importer]
-    I -. staging only .-> P[(PostgreSQL)]
 ```
 
 | Component | Responsibility | Main implementation |
@@ -28,14 +28,14 @@ flowchart LR
 | Client data and storage | API calls, bearer token storage, timeout and error handling | [api.ts](./apps/mobile/src/api.ts), [types.ts](./apps/mobile/src/types.ts) |
 | API | Routes, session guard, validation, authorization and business operations | [controllers.ts](./apps/api/src/controllers.ts), [orbit.service.ts](./apps/api/src/orbit.service.ts), [app.ts](./apps/api/src/app.ts) |
 | Access scope | Recursive reporting subtree, task/project visibility and summaries | [scope.ts](./apps/api/src/scope.ts) |
-| Persistence | SQLite schema, startup migrations, seed data | [database.ts](./apps/api/src/database.ts) |
+| Persistence | PostgreSQL schema initialization and asynchronous runtime with connection-scoped transactions | [database.ts](./apps/api/src/database.ts), [runtime-database.ts](./apps/api/src/runtime-database.ts) |
 | Notifications | Inbox snapshots, escalation and optional push delivery | [notifications.ts](./apps/api/src/notifications.ts), [notification.worker.ts](./apps/api/src/notification.worker.ts) |
-| Staging importer | Copies an SQLite snapshot to an empty PostgreSQL schema; does not switch the API database | [migrate-postgres.ts](./apps/api/src/migrate-postgres.ts) |
+| Serverless hosting | Cached API initialization, production-only authenticated notification jobs, no interval worker | [vercel.ts](./apps/api/src/vercel.ts), [vercel-handler.ts](./apps/api/src/vercel-handler.ts), [vercel.json](./vercel.json) |
 
 ## 3. Accounts, identity and access
 
 - Signup requires name, valid email, password (12–256 characters), title and team. Email is normalized to lowercase. There is no registration code, email verification or password recovery. A newly signed-up account has no reporting parent and does not become an administrator based on signup order.
-- Login accepts email or an existing username and password. Signup does not currently collect a username. Passwords are stored as salted scrypt hashes. Login creates a seven-day bearer session; SQLite stores its SHA-256 token hash, not the bearer token.
+- Login accepts email or an existing username and password. Signup does not currently collect a username. Passwords are stored as salted scrypt hashes. Login creates a seven-day bearer session; the database stores its SHA-256 token hash, not the bearer token.
 - The legacy `users.role` values remain in the database for compatibility; they do not choose navigation or determine whether a user can create work. `title` and `team` are profile text, not authorization roles.
 - On the web the client stores tokens in `sessionStorage`; native clients use Expo SecureStore. Requests are authenticated on the API. Signup is open to anyone who can reach the API, so restrict network access appropriately.
 - Reporting relationships combine the legacy `users.parent_id` and accepted `reporting_links`, not signup order or a role. A person may report to multiple managers. A person sees themselves and their descendants, not unrelated people or their managers' own tasks. Each request recomputes scope; sharing a project does not expand task visibility. Existing relationships are preserved when upgrading.
@@ -109,7 +109,7 @@ An impersonation session lasts up to four hours, keeps both effective user and a
 - Inbox groups visible project updates as daily `brief`, urgent `attention` for blocked/overdue tasks, `reminder` for the user's own incomplete overdue tasks, and `escalation` for overdue tasks owned by reporting descendants. Reminder and escalation entries identify the task and due date. A person's own tasks are not escalated to themselves.
 - Groups are per user, project, day and type. New overdue tasks reopen reminder or escalation groups; today's group is removed when no corresponding overdue tasks remain. Read/unread state belongs to the recipient. Scope or task-owner changes remove stale snapshots; API responses compare saved and current summaries.
 - Preferences include daily brief time, push/urgent toggles, quiet hours, muted projects and saved task/project filters. Dates/times use `ORG_TIMEZONE` (default `Asia/Kolkata`).
-- The worker runs on API startup and every minute. Push is off unless `PUSH_ENABLED=true`, the user enables it and a device is registered. Reminders and escalations require urgent alerts enabled for push. Push uses Expo with generic notification content, respects quiet hours/mutes and checks Expo ticket acceptance, not downstream delivery receipts. Inbox works without push; the client refreshes while active and on foreground.
+- The local worker runs on API startup and every minute. Vercel exposes a production-only, bearer-authenticated scheduled endpoint; no cloud scheduler is configured by default. The requested GitHub notification workflow has been removed. Push is off unless `PUSH_ENABLED=true`, the user enables it and a device is registered. Reminders and escalations require urgent alerts enabled for push. Push uses Expo with generic notification content, respects quiet hours/mutes and checks Expo ticket acceptance, not downstream delivery receipts. Inbox works without push; the client refreshes while active and on foreground.
 
 ### Offline, accessibility and platform behavior
 
@@ -119,7 +119,7 @@ The UI includes labelled controls, safe areas, system text scaling, Android back
 
 ## 5. Data model
 
-SQLite schema version is **7** ([database.ts](./apps/api/src/database.ts)). Foreign keys are enabled; IDs, dates and timestamps are stored as text unless noted. PK = primary key; FK = foreign key; nullable columns are identified below. The diagram shows relationships; the tables following it are authoritative for columns.
+The PostgreSQL application schema is version **7**. Foreign keys enforce relationships; IDs, dates and timestamps are stored as text unless noted. PK = primary key; FK = foreign key; nullable columns are identified below. The diagram shows relationships; the tables following it are authoritative for columns.
 
 ```mermaid
 erDiagram
@@ -164,7 +164,7 @@ erDiagram
 | `notifications` | `id` PK; `user_id` FK → users; `project_id` FK → projects; `kind`, `snapshot`, `scope_key`, `created_at`, nullable `read_at`, integer `push_sent`; unique (`user_id`, `project_id`, `kind`, `created_at`) | Per-recipient grouped inbox snapshots; `snapshot` contains JSON summary, task ownership, risks, reminders and escalation information. |
 | `devices` | `token` PK; `user_id` FK → users | Expo push tokens registered to an account. |
 
-Indexes cover task owner, task project, user parent, reporting manager and username. SQLite uses WAL and a busy timeout. Older pre-v5 delegation grants are migrated to pending owner-initiated invitations and old impersonation sessions are deleted; v5 grants and requests are retained when adding v6 access requests. Version 7 adds reporting tables without changing legacy parent links.
+Indexes cover task owner, task project, user parent, reporting manager and username. PostgreSQL schema initialization is coordinated between instances; application transactions use dedicated connections. Accepted legacy parent links are represented in `users.parent_id` and remain distinct from additional consent-based reporting links.
 
 ## 6. API overview
 
@@ -195,15 +195,19 @@ Server middleware uses Helmet, configured CORS origins, a 300-requests/minute AP
 
 ## 7. Deployment, storage and validation
 
-- Run the API with a persistent writable SQLite database, an HTTPS reverse proxy, trusted CORS origins, demo seeding disabled for real data, and an operational backup process that handles WAL. The current worker design expects a single API worker.
+- Local persistent-server hosting uses PostgreSQL, an HTTPS reverse proxy, trusted CORS origins and demo seeding disabled for real data. Local interval scheduling expects one API worker. `DATABASE_URL` is required for runtime and provisioning; tests require a separate `POSTGRES_TEST_URL`.
+- Vercel hosting uses `DATABASE_URL`, never ephemeral SQLite. The serverless entry initializes NestJS once per instance with the interval worker disabled. PostgreSQL transactions hold a dedicated connection, and scheduled notification jobs use an advisory lock to avoid overlapping execution. The application data model and permission rules are unchanged.
+- [Backend CI and deployment](./.github/workflows/backend.yml) validates changes. Vercel's Git integration automatically deploys `main`; optional CI-gated deployment requires `VERCEL_ACTIONS_DEPLOY=true` and production-environment secrets. An external scheduler may call `GET /api/cron/notifications` using `CRON_SECRET`; previews cannot run it. Neon PostgreSQL is recommended through Vercel Marketplace, with a direct TLS connection for session-level advisory locks and a five-connection pool per function instance. Provisioning and credentials remain operator prerequisites.
 - `make setup`, `make api`, `make web`, `make android`, and `make android-apk` are local entry points. The debug APK is a development client requiring a running Expo server; it is not a standalone production release.
-- `npm run typecheck`, `npm test` and `npm run build:web` validate types, API/mobile tests and the web bundle. PostgreSQL staging has a separate opt-in integration test described in the README.
-- PostgreSQL import copies the current v7 SQLite snapshot into an empty PostgreSQL schema, checks foreign keys and row counts, and uses a transaction. It neither changes the API runtime nor synchronizes later writes.
+- `make postgres-up` starts persistent PostgreSQL on Podman's Docker-compatible socket. `make mobile-api API_URL=https://...` verifies the backend before saving the mobile endpoint. `make android-apk-release API_URL=https://...` bundles a standalone test APK with the generated test signing key.
+- `npm run typecheck`, `npm test` and `npm run build:web` validate types, PostgreSQL API/mobile/serverless tests and the web bundle. API tests use temporary schemas in a disposable PostgreSQL database as described in the README.
+- Old local SQLite files are not read, deleted or uploaded. A fresh PostgreSQL database does not contain the old accounts or work; any data transfer requires a separate verified cutover.
 
 ## 8. Current gaps and operational considerations
 
-- No PostgreSQL runtime, multi-tenant isolation, self-service password recovery, email verification, account deactivation, attachments or SSO.
+- No multi-tenant isolation, self-service password recovery, email verification, account deactivation, attachments or SSO.
 - Signup is open, and user lookup for delegation uses exact account identifiers. The app is not a substitute for reviewed production identity/access policies.
 - Delegation is full-perspective access, not tree-only or per-project access. An operator must decide whether this permission model is appropriate before deploying with real user data.
 - In-app request alerts have no email delivery or request history. Native push needs platform configuration and delivery is best-effort.
 - Production hosting, monitoring, retention, recovery, backups, native distribution and physical-device accessibility checks remain operational responsibilities.
+- API rate limits are in-memory per instance, not distributed across serverless replicas. Native minute-based Vercel cron requires Pro/Enterprise; without a scheduler there is no cloud background push delivery. Function time limits, database connection budgets and push receipt monitoring require operational review before scaling.

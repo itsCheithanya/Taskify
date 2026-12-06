@@ -1,19 +1,4 @@
-import { existsSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import pg from "pg";
-
-if (existsSync(".env")) process.loadEnvFile(".env");
-
-const sourcePath = process.env.DATABASE_PATH;
-const destination = process.env.POSTGRES_MIGRATION_URL;
-if (!sourcePath || sourcePath === ":memory:" || !existsSync(sourcePath)) {
-  throw new Error("DATABASE_PATH must point to an existing SQLite database.");
-}
-if (!destination) {
-  throw new Error("POSTGRES_MIGRATION_URL must point to an empty PostgreSQL database.");
-}
-
-const tables = [
+export const postgresTables = [
   "users",
   "projects",
   "tasks",
@@ -29,7 +14,7 @@ const tables = [
   "devices",
 ] as const;
 
-const schema = `
+export const postgresSchema = `
 CREATE TABLE users (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('ceo','manager','employee')),
@@ -99,75 +84,3 @@ CREATE TABLE devices (
   token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id)
 );
 `;
-
-const source = new DatabaseSync(sourcePath, { readOnly: true });
-const client = new pg.Client({ connectionString: destination });
-let connected = false;
-let sqliteTransaction = false;
-let postgresTransaction = false;
-try {
-  source.exec("BEGIN");
-  sqliteTransaction = true;
-  const version = source.prepare("PRAGMA user_version").get()?.user_version;
-  if (version !== 7) throw new Error(`Unsupported SQLite schema version: ${version}. Expected 7. Start the API to update the SQLite schema first.`);
-  if (source.prepare("PRAGMA foreign_key_check").get()) {
-    throw new Error("SQLite database contains foreign key violations; migration aborted.");
-  }
-  await client.connect();
-  connected = true;
-  await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
-  postgresTransaction = true;
-  await client.query("SELECT pg_advisory_xact_lock(hashtext('orbit-sqlite-migration'))");
-  const existing = await client.query<{ name: string }>(
-    `SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-     WHERE n.nspname=current_schema() AND c.relkind IN ('r','p','v','m','f','S') LIMIT 1`,
-  );
-  if (existing.rows.length) {
-    throw new Error("PostgreSQL target schema is not empty; migration aborted.");
-  }
-  await client.query(schema);
-  for (const table of tables) {
-    const columns = source.prepare(`PRAGMA table_info("${table}")`).all().map((column) => {
-      if (typeof column.name !== "string" || !/^[a-z_]+$/.test(column.name)) {
-        throw new Error(`Invalid column in SQLite table ${table}.`);
-      }
-      return column.name;
-    });
-    if (!columns.length) throw new Error(`SQLite table ${table} is missing.`);
-    const targetColumns = await client.query<{ column_name: string }>(
-      `SELECT column_name FROM information_schema.columns
-       WHERE table_schema=current_schema() AND table_name=$1`,
-      [table],
-    );
-    const expectedColumns = targetColumns.rows.map((row) => row.column_name).sort();
-    if (JSON.stringify([...columns].sort()) !== JSON.stringify(expectedColumns)) {
-      throw new Error(`SQLite table ${table} does not match the expected schema.`);
-    }
-    const names = columns.map((column) => `"${column}"`).join(",");
-    const placeholders = columns.map((_, index) => `$${index + 1}`).join(",");
-    const rows = source.prepare(`SELECT ${names} FROM "${table}"`).all();
-    for (const row of rows) {
-      await client.query(
-        `INSERT INTO "${table}" (${names}) VALUES (${placeholders})`,
-        columns.map((column) => row[column]),
-      );
-    }
-    const count = await client.query<{ count: string }>(`SELECT COUNT(*) AS count FROM "${table}"`);
-    if (Number(count.rows[0]?.count) !== rows.length) {
-      throw new Error(`Row count mismatch for ${table}.`);
-    }
-    console.log(`${table}: ${rows.length} rows copied`);
-  }
-  await client.query("COMMIT");
-  postgresTransaction = false;
-  source.exec("COMMIT");
-  sqliteTransaction = false;
-  console.log("SQLite snapshot copied to PostgreSQL. The Orbit API still uses SQLite.");
-} catch (error) {
-  if (postgresTransaction) await client.query("ROLLBACK");
-  if (sqliteTransaction) source.exec("ROLLBACK");
-  throw error;
-} finally {
-  if (connected) await client.end();
-  source.close();
-}

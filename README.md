@@ -1,12 +1,16 @@
 # Orbit
 
-A standalone React Native / Expo app for **iOS and Android**, based on the supplied Orbit designs. **NestJS backend**, **one SQLite database**, TypeScript throughout. The adjacent Plane repository is not used or modified. A responsive web target makes the shared UI easy to preview.
+A standalone React Native / Expo app for **iOS and Android**, based on the supplied Orbit designs. **NestJS backend**, **PostgreSQL only**, TypeScript throughout. The adjacent Plane repository is not used or modified. A responsive web target makes the shared UI easy to preview.
 
 For the implemented features, workflows, authorization and database schema, see the [application design and data model](./DESIGN.md).
 
 ## Run locally
 
 Requires Node.js 22.18+ and npm. On macOS or Linux, `make setup` installs the locked dependencies and creates missing environment files without overwriting existing ones. Configure `apps/api/.env` and `apps/mobile/.env` before starting; in particular, demo seeding requires a `DEMO_PASSWORD` of at least 12 characters. `make help` lists the available commands.
+
+PostgreSQL is required for **all** backend commands. Start your Podman machine, then run `make postgres-up`. The Docker-compatible CLI connects to Podman's socket (on macOS, enable Podman's Docker socket compatibility); override `PODMAN_HOST` if your socket is elsewhere. This starts PostgreSQL 17 with a named persistent volume and creates separate `orbit` and `orbit_test` databases on first initialization. The example URLs in `apps/api/.env.example` match this container. The example password is for loopback-only local development, never cloud hosting. `make postgres-stop` stops the container without deleting data.
+
+Set `DATABASE_URL` in `apps/api/.env`, then run `make database` to verify connectivity and initialize the application schema. Tests use `POSTGRES_TEST_URL` and isolated schemas, never the application database. Existing `.env` files are preserved by setup: replace the old `DATABASE_PATH` setting with `DATABASE_URL` yourself. No SQLite fallback remains.
 
 Alternatively, from this folder in PowerShell:
 
@@ -22,7 +26,7 @@ Create the three local test personas before starting the API:
 npm run demo:setup
 ```
 
-This prints a **different randomly generated password for each persona** and persists their hashed credentials in the configured SQLite database. Save the terminal output locally. Running it again rotates those three passwords and revokes their sessions/devices, **without resetting tasks or projects**. It refuses databases with non-demo accounts or `SEED_DEMO=false`. Stop the API before rotating credentials.
+This prints a **different randomly generated password for each persona** and persists their hashed credentials in the configured PostgreSQL database. Save the terminal output locally. Running it again rotates those three passwords and revokes their sessions/devices, **without resetting tasks or projects**. It refuses databases with non-demo accounts or `SEED_DEMO=false`. Stop the API before rotating credentials.
 
 `SEED_DEMO=true` creates the fictional organization **only if the database is empty**. Alternatively, without `demo:setup`, configure a `DEMO_PASSWORD` of at least 12 characters for initial seeding; those initially seeded accounts share that operator-supplied password until rotated. Never enable demo seeding for a real deployment.
 
@@ -75,7 +79,7 @@ These names describe demo accounts. Legacy internal role values remain for compa
 
 ### Dummy test data
 
-`apps\api\test-data.json` can document the demo organization for manual testing, including project ownership and task counts. It is generated from the local database, is ignored by Git because it can contain workspace data, and is not read by the app itself. Generate it only from a demo database with:
+`apps\api\test-data.json` documents the current demo organization for manual testing, including project ownership and task counts. It's generated from the live database, not read by the app itself; regenerate it any time with:
 
 ```powershell
 npm run export:test-data
@@ -106,7 +110,7 @@ For the demo, sign in as Sam and invite Alex by username or email, then sign in 
 
 When a task's deadline passes without it being marked Done, its assignee receives a **Your overdue tasks** reminder in Inbox, including the task and due date. Every person up the assignee's reporting chain receives a separate **Deadline escalation** group naming the task and assignee. Groups are per project and day; a new overdue task reopens the group, and today's reminder or escalation disappears when no tasks remain overdue. The app refreshes the inbox while active and on return to the foreground.
 
-The Inbox works without mobile push. A phone notification outside the app requires the native push setup below, the user's OS permission, enabled push and urgent alerts, and a running API worker. Quiet hours and project mutes apply; messages are generic and delivery is best-effort.
+The Inbox works without mobile push. A phone notification outside the app requires the native push setup below, the user's OS permission, enabled push and urgent alerts, and a running API worker or the serverless notification schedule described below. Quiet hours and project mutes apply; messages are generic and delivery is best-effort.
 
 The seed reproduces the design's **12 projects / 128 tasks** snapshot: 78 Done, 32 In progress, 12 Not started, 6 Blocked, 9 overdue tasks across 2 projects. Orion has 40 tasks; Alex sees only Engineering's 24; Leo sees only his 3 Orion assignments. Other fictional tasks have future dates, so overdue counts naturally change as calendar time advances. Completed work is never counted as overdue.
 
@@ -154,7 +158,7 @@ npm run user:create -- --name "Sam Example" --email "sam@example.com" --title "D
 Remove-Item Env:\ORBIT_NEW_USER_PASSWORD
 ```
 
-Use a different password for each real account. Provisioning is operator-only. Reporting-tree editing, password recovery, account deactivation and task reassignment UIs are not included. Do not edit the database while the server is accepting requests.
+Use a different password for each real account. Provisioning is operator-only and uses the PostgreSQL database selected by `DATABASE_URL`. Reporting invitations and task reassignment are available in the app; password recovery and account deactivation are not included. Do not edit the database while the server is accepting requests.
 
 ## Native builds and push
 
@@ -167,6 +171,14 @@ Start the API in a separate terminal with `make api`, then run `make android` to
 To build an installable **development** APK without an emulator, run `make android-apk`. The APK is written to `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk` and is debug-signed, not suitable for production distribution. It does not contain a standalone JavaScript bundle: start `make mobile` on the computer, set `EXPO_PUBLIC_API_URL` in `apps/mobile/.env` to the phone's reachable API address before starting Expo, and connect the installed app to that development server. The phone and computer need network access to both Expo and the API. HTTP LAN access is only for trusted local development.
 
 ### EAS builds
+
+For a **standalone local test APK** connected to a deployed backend:
+
+```bash
+make android-apk-release API_URL=https://YOUR_PRODUCTION_DOMAIN
+```
+
+This verifies `/health` before saving `EXPO_PUBLIC_API_URL` in the ignored mobile `.env`, then bundles the app using Gradle's release variant. No Expo development server is needed. The generated Android project uses a debug signing key for this testing variant; configure your own release key before store distribution. To configure the endpoint without building, use `make mobile-api API_URL=https://YOUR_PRODUCTION_DOMAIN`. Do not include `/api` in the URL. The endpoint is compiled into the app, so rebuild after changing it.
 
 EAS profiles are included. From `apps\mobile`, use an EAS CLI installation/account:
 
@@ -182,7 +194,7 @@ Set an HTTPS `EXPO_PUBLIC_API_URL` in the EAS build environment. EAS initializat
 
 **Push delivery is off by default.** Enable `PUSH_ENABLED=true` only after configuring a native EAS project and credentials. Enabling push in Preferences requests OS permission, registers an Expo token and saves consent. The minute-based API worker sends **generic** messages via Expo Push, respects quiet hours/mutes, and logs rejected tickets. It sends only today's unsent groups; old inbox history is never pushed on opt-in. The app always opens authenticated content and fetches current access. Remote push does not work in the browser or Android Expo Go. Inbox works without any push permission.
 
-Delivery is best-effort: this MVP checks Expo ticket acceptance, not downstream APNs/FCM delivery receipts. Keep one API process running for scheduled briefs; no cron, Redis or second database is required. With push disabled the app does not contact the Expo Push service.
+Delivery is best-effort: this MVP checks Expo ticket acceptance, not downstream APNs/FCM delivery receipts. Local hosting uses the API's minute-based worker; Vercel hosting requires the protected scheduled endpoint below. With push disabled the app does not contact the Expo Push service.
 
 ## Validation
 
@@ -197,22 +209,56 @@ npm run build:web
 npm exec --workspace=@orbit/mobile -- expo export --platform ios --platform android --output-dir dist-native
 ```
 
-Integration tests use a separate temporary SQLite file, removed after testing. They cover exact design totals, persona username login/scopes, CEO/manager/employee boundaries, unauthorized deep links/writes, initial Kanban phases/blockers, deadline escalation to reporting ancestors (never the assignee), delegated "view on behalf of" access and its restrictions (no chaining, no self-management while impersonating, real-account sessions/devices untouched on stop), input validation, concurrent updates, completion/activity, persistence across connections, reporting/reassignment invalidation, alert deduplication, preferences and session revocation. Mobile model tests cover Kanban filtering/grouping and D3 graph scope, ancestor retention and non-overlapping layout.
+Integration tests use isolated temporary schemas in a separate PostgreSQL test database and remove them afterward. They cover design totals, persona username login/scopes, subtree boundaries, unauthorized deep links/writes, Kanban phases/blockers, overdue assignee reminders and reporting-manager escalations, consent-based impersonation, multi-parent reporting, input validation, concurrent updates, completion/activity, persistence, alert deduplication, preferences and session revocation. Mobile tests cover boards, graph layout and verified production API endpoint configuration.
 
-The backend uses Nest modules, controllers, an injectable workspace service, a session guard, an exception filter preserving the `{error}` API contract, and a lifecycle-managed notification worker. `npm run dev:api` uses Nest watch mode; `npm run build:api` compiles the API. Existing SQLite databases are migrated in place (including optional unique usernames); no database replacement is required.
+The backend uses Nest modules, controllers, an injectable workspace service, a session guard, an exception filter preserving the `{error}` API contract, and a lifecycle-managed notification worker. `npm run dev:api` uses Nest watch mode; `npm run build:api` compiles the API. Runtime, provisioning, demo setup and tests use PostgreSQL exclusively.
 
 The UI has also been browser-tested at phone size. Signed native builds, APNs/FCM delivery and physical-device VoiceOver/TalkBack still require your platform accounts and devices; bundle generation is not a substitute for those checks. If Expo's dependency endpoint is unreachable, use `$env:EXPO_OFFLINE='1'` for local checks/exports with installed dependencies.
 
 ## Deployment
 
-Run `npm run start --workspace=@orbit/api` with a persistent writable `DATABASE_PATH`, `SEED_DEMO=false`, exact trusted `WEB_ORIGINS`, `ORG_TIMEZONE` and an HTTPS reverse proxy. Back up the SQLite database using SQLite's backup facilities, including correct handling of WAL; do not copy only a live database file. Keep a single API worker and local persistent storage (not ephemeral serverless storage). Node 22's built-in SQLite currently prints an experimental warning.
+Run `npm run start --workspace=@orbit/api` with a persistent PostgreSQL `DATABASE_URL`, `SEED_DEMO=false`, exact trusted `WEB_ORIGINS`, `ORG_TIMEZONE` and an HTTPS reverse proxy. Use the provider's TLS-enabled connection URL and keep certificate verification enabled. A fresh database is initialized automatically. Configure provider backups and recovery; never use ephemeral function storage for data. Local hosting uses a single scheduled API worker.
 
 This is a working MVP, not a fully operated production service. Before real rollout add a reviewed provisioning/recovery process, TLS hosting, operational backups/monitoring, data-retention policy and platform-specific accessibility/device testing. No user passwords, signing credentials or environment files belong in source control.
 
-### PostgreSQL migration staging
+### Vercel backend and automatic deployment
 
-The API **still uses SQLite**; PostgreSQL is not yet a supported runtime backend. For migration testing only, `npm run migrate:postgres --workspace=@orbit/api` copies a consistent snapshot of a version-6 SQLite database into an empty PostgreSQL schema. Stop the API and back up the SQLite database before running it. Set `DATABASE_PATH` to the existing SQLite file and `POSTGRES_MIGRATION_URL` to a dedicated empty PostgreSQL database using your shell or a local, untracked environment file. Do not put database credentials in source control.
+The root [vercel.json](./vercel.json) builds only the serverless backend dependency graph, excluding tests and standalone provisioning CLIs, and routes `/health` and `/api/*` into one cached NestJS function. Set the Vercel project's **Root Directory to the repository root**, **Framework Preset to Other**, and **Node.js version to 22.x**. Do not select `apps/api` as the root. The serverless entry does not listen on a port, run an interval worker or seed demo data. It refuses to start without PostgreSQL; local SQLite is never used as an ephemeral cloud database.
 
-The importer refuses nonempty target schemas and SQLite foreign-key violations, copies all eleven tables in a transaction, and verifies row counts. It does not update the API configuration or synchronize later writes; do not switch production traffic to the copied data until a PostgreSQL-backed API and full migration verification are implemented.
+The root `api/index.mjs` is Vercel's required function-discovery adapter, not a duplicate backend; implementation remains in `apps/api/src`. The empty `public` output folder satisfies Vercel's static-output setting. Root `node_modules` is npm's shared workspace dependency installation, is ignored by Git, and must not be committed. Removing it breaks local builds until `npm ci` restores it.
 
-To run the importer integration test, set `POSTGRES_TEST_URL` to a disposable PostgreSQL database whose user can create and drop schemas, then run `npm run test:migrate:postgres --workspace=@orbit/api`. The test creates temporary schemas and removes them afterward.
+1. Import [Taskify](https://github.com/itsCheithanya/Taskify) into Vercel and connect **Neon PostgreSQL** through the project's **Storage / Marketplace** tab. Neon is the recommended fit here: managed PostgreSQL with a Vercel integration, without changing this app's data model. Choose an appropriate region close to the function, review the provider's free-plan limits, and configure backups/recovery for real data. No paid subscription is required or purchased by the code.
+2. In Vercel **Production environment variables**, configure:
+
+   | Variable | Value |
+   |---|---|
+   | `DATABASE_URL` | Neon's **direct / unpooled** PostgreSQL URL, with `sslmode=require` |
+   | `SEED_DEMO` | `false` |
+   | `WEB_ORIGINS` | Comma-separated exact trusted web origins; no wildcard |
+   | `ORG_TIMEZONE` | Organization timezone, for example `Asia/Kolkata` |
+   | `PUSH_ENABLED` | `false` until native push is configured |
+   | `CRON_SECRET` | A random header-safe secret of at least 16 characters |
+
+   For any preview deployment, use a **separate database** and `PUSH_ENABLED=false`. Never point preview at production data.
+   The Neon integration may inject a pooled `DATABASE_URL`. Replace it with the direct connection string from Neon's connection dialog (pooling disabled); session-level advisory job locks require a session-preserving connection. Keep credentials only in Vercel's environment settings, never Git or chat. Each function instance limits its pool to five connections.
+3. Keep Vercel's **Git production branch set to `main`**. Pushes automatically build and deploy through the existing Git integration, without a Vercel token in GitHub. After adding environment variables, redeploy the latest commit. The root route is an API, not a web homepage; verify `/health` instead.
+4. [Backend CI and deployment](./.github/workflows/backend.yml) runs types and PostgreSQL/mobile/serverless tests on GitHub-hosted runners. By default, its separate token-based deployment job is skipped. For CI-gated deployment instead of Vercel Git deployment, set repository variable `VERCEL_ACTIONS_DEPLOY=true`, configure a `production` Actions environment with secrets `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, and disable duplicate Vercel Git deployments. Pull requests never receive deployment secrets.
+5. Once `https://YOUR_PRODUCTION_DOMAIN/health` returns `{"status":"ok"}`, run `make mobile-api API_URL=https://YOUR_PRODUCTION_DOMAIN` or build with `make android-apk-release API_URL=https://YOUR_PRODUCTION_DOMAIN`. Existing APKs do not automatically change endpoints.
+
+The optional Actions deployment uses `vercel pull`, `vercel build --prod` and `vercel deploy --prebuilt --prod`. Local databases, environment files and mobile build artifacts are excluded. A connected production database and project environment variables must be supplied before the API can start.
+
+### Scheduled notifications on Vercel
+
+The GitHub notification workflow was removed as requested. There is **no automatic cloud notification schedule** by default. An external scheduler can call `GET /api/cron/notifications` using `Authorization: Bearer <CRON_SECRET>`. Only authenticated production calls run jobs; previews reject them. A PostgreSQL advisory lock prevents overlapping invocations. Failures are logged and return non-success HTTP responses.
+
+Without a scheduler, inbox refresh still computes current overdue groups when opened, but background push delivery does not run on Vercel. Monitor scheduler failures and provider timeouts; the function has a 60-second execution budget.
+
+No paid Vercel plan is assumed. A Pro/Enterprise project can add a native Vercel cron entry with path `/api/cron/notifications` and schedule `* * * * *` in [vercel.json](./vercel.json). Vercel sends `CRON_SECRET` automatically. Hobby native cron permits only daily execution, which is unsuitable for timely reminders.
+
+In-memory API throttles are **per function instance**, not a distributed abuse-control guarantee. Configure organization-approved edge protection or a shared limiter before exposing open signup publicly. Configure database backups, recovery and connection limits with your provider.
+
+### Existing local data and tests
+
+The old local SQLite file is left untouched and ignored by Git, but the application no longer reads it. Starting with a fresh PostgreSQL database does **not** transfer old accounts, tasks or projects. Preserve the old file as a backup until a separately verified data transfer is completed; this change does not discard or upload it.
+
+Set `POSTGRES_TEST_URL` to a disposable PostgreSQL database whose user can create and drop schemas, then run `npm test`. Tests use temporary schemas and remove them afterward. Never target production with test or demo-setup commands.

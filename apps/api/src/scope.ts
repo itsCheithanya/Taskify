@@ -1,11 +1,12 @@
-import type { Database, Person, Phase, Project, Task } from "./database.ts";
+import type { Person, Phase, Project, Task } from "./database.ts";
+import type { RuntimeStore } from "./runtime-database.ts";
 
 export const phases: Phase[] = ["Done", "In progress", "Not started", "Blocked"];
 export const publicPersonColumns = "id,name,email,role,title,team,parent_id,username";
 export type ScopedPerson = Person & { parent_ids: string[] };
 
-export function scopePeople(db: Database, userId: string): ScopedPerson[] {
-  const people = db
+export async function scopePeople(db: RuntimeStore, userId: string): Promise<ScopedPerson[]> {
+  const people = (await db
     .prepare(`
     WITH RECURSIVE edges(child, parent) AS (
       SELECT id,parent_id FROM users WHERE parent_id IS NOT NULL
@@ -15,9 +16,9 @@ export function scopePeople(db: Database, userId: string): ScopedPerson[] {
       UNION SELECT e.child FROM edges e JOIN branch b ON e.parent=b.id
     ) SELECT ${publicPersonColumns} FROM users WHERE id IN (SELECT id FROM branch)
   `)
-    .all(userId) as unknown as Person[];
+    .all(userId)) as unknown as Person[];
   const ids = new Set(people.map((p) => p.id));
-  const links = db.prepare("SELECT user_id, manager_id FROM reporting_links").all();
+  const links = (await db.prepare("SELECT user_id, manager_id FROM reporting_links").all());
   return people.map((p) => ({
     ...p,
     parent_ids: [...new Set([
@@ -28,8 +29,8 @@ export function scopePeople(db: Database, userId: string): ScopedPerson[] {
   }));
 }
 
-export function scopedTasks(db: Database, userId: string): Task[] {
-  return db
+export async function scopedTasks(db: RuntimeStore, userId: string): Promise<Task[]> {
+  return (await db
     .prepare(`
     WITH RECURSIVE edges(child, parent) AS (
       SELECT id,parent_id FROM users WHERE parent_id IS NOT NULL
@@ -39,7 +40,7 @@ export function scopedTasks(db: Database, userId: string): Task[] {
       UNION SELECT e.child FROM edges e JOIN branch b ON e.parent=b.id
     ) SELECT * FROM tasks WHERE owner_id IN (SELECT id FROM branch) ORDER BY due_date,title
   `)
-    .all(userId) as unknown as Task[];
+    .all(userId)) as unknown as Task[];
 }
 
 export function today(timezone: string, now = new Date()) {
@@ -65,8 +66,8 @@ export function projectPhase(tasks: Task[]): Exclude<Phase, "Blocked"> {
   if (tasks.length && tasks.every((t) => t.phase === "Not started")) return "Not started";
   return tasks.length ? "In progress" : "Not started";
 }
-export function visibleProjects(
-  db: Database,
+export async function visibleProjects(
+  db: RuntimeStore,
   person: Person,
   tasks: Task[],
   people: Person[],
@@ -74,13 +75,12 @@ export function visibleProjects(
 ) {
   const ownerIds = new Set(people.map((p) => p.id));
   const projectIds = new Set(tasks.map((t) => t.project_id));
-  return (db.prepare("SELECT * FROM projects").all() as unknown as Project[])
+  const owners = (await db.prepare(`SELECT ${publicPersonColumns} FROM users`).all()) as unknown as Person[];
+  return ((await db.prepare("SELECT * FROM projects").all()) as unknown as Project[])
     .filter((p) => projectIds.has(p.id) || ownerIds.has(p.owner_id))
     .map((p) => {
       const own = tasks.filter((t) => t.project_id === p.id);
-      const owner = db
-        .prepare(`SELECT ${publicPersonColumns} FROM users WHERE id=?`)
-        .get(p.owner_id) as unknown as Person;
+      const owner = owners.find((candidate) => candidate.id === p.owner_id)!;
       return {
         ...p,
         owner_name: owner.name,

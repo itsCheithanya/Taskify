@@ -3,11 +3,14 @@ node_modules/
 dist/
 dist-native/
 coverage/
+.vercel/
 *.db
 *.db-shm
 *.db-wal
 *.sqlite
 *.sqlite3
+*.sqlite-shm
+*.sqlite-wal
 .env
 .env.*
 !.env.example
