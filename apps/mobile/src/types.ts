@@ -59,11 +59,23 @@ export interface Preferences {
   project_filter: string;
   task_filter: string;
 }
+export interface Team {
+  id: string;
+  name: string;
+  created_by: string;
+  created_at: string;
+  /** True when the team's creator is in your reporting scope. */
+  manageable: boolean;
+  /** Members visible in your scope. */
+  member_ids: string[];
+}
 export interface Workspace {
   user: Person;
   people: Person[];
   projects: Project[];
   tasks: Task[];
+  /** Missing when the API predates teams (schema v7). */
+  teams?: Team[];
   summary: Summary;
   projectSummary: {
     total: number;

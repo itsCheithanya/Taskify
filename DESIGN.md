@@ -72,7 +72,11 @@ All accounts have **Overview**, **My work**, **Projects**, **Teams** and **Inbox
 2. Enter a project name, an authorized owner and a valid due date. A new project begins in `Not started`.
 3. Choose **Task**, select the project and an authorized owner, and enter a title, due date and phase. A blocked task requires a reason of at least three characters. Optional description is available.
 4. Open a task and choose **Edit task** to change its title, project, assignee, due date, description, phase or blocker. The destination project must be visible and the assignee must be both in the viewer's scope and in that project's reporting branch. Open a project to see its Board, People and Activity views; the explicit move controls also change phase.
-5. Task updates supply the current `version`. The API returns a conflict if it is stale; close and reopen the task before retrying. Completion records time and effective actor, and moving away from Done clears completion fields. Task creation, edits and comments are recorded in activity.
+5. Open a project and choose the edit button to rename it, change its due date or delete it. Anyone whose scope includes the project owner can edit and delete it; deleting requires every task in the project to be in the caller's scope and removes its tasks, their activity and the project's notifications. Changing project status remains owner-only.
+6. Open a task and choose **Delete task** to remove it and its activity. Deletes use an inline two-step confirmation.
+7. Descriptions (up to 5000 characters) may contain `https://`, `http://` or `www.` links; they render as tappable links in task details, comments and blockers. **Add a link** validates a URL and appends it.
+8. Project, team and snapshot boards have a people filter: an avatar row toggles assignees and **People** opens a searchable checklist (with whole-team selection).
+9. Task updates supply the current `version`. The API returns a conflict if it is stale; close and reopen the task before retrying. Completion records time and effective actor, and moving away from Done clears completion fields. Task creation, edits and comments are recorded in activity.
 
 Phases are `Not started`, `In progress`, `Blocked`, and `Done`. Stored project phases exclude `Blocked`. A task is overdue when its due date is before the current date in `ORG_TIMEZONE` and it is not Done.
 
@@ -81,6 +85,8 @@ Phases are `Not started`, `In progress`, `Blocked`, and `Done`. Stored project p
 Teams displays the effective user's subtree as **Graph** or **Tree**. The D3 graph uses SVG, supports zoom/reset and scrolling; graph and tree support search/project filters and opening a person's scoped task board. The tree supports expansion and branch focus. Edges mean *reports to*, not task dependencies.
 
 To report to someone, open Account → **Reports to**, enter an existing account's email and invite them. The recipient accepts or declines in Account. Multiple invitations can be pending or accepted. Only acceptance adds a link; it gives the manager access to the person's reporting scope, including current and future descendants and their scoped work. This does not grant impersonation. Either party may remove an accepted link; the sender can cancel a pending invitation. Requests are in-app only. Management is disabled during impersonation. Cycles are rejected on acceptance, including cycles formed by invitations that were pending concurrently. Existing legacy links remain until explicitly removed.
+
+The third mode, **Teams**, manages named groups of people. A team is visible to its members and to anyone whose scope includes its creator; it is editable by the latter. Members can be anyone in the editor's scope; members outside the editor's scope are kept when the team is saved and are hidden from viewers who cannot see them. Opening a team shows a combined board of members' visible tasks with the people filter. Teams never grant access: they only group people who are already visible.
 
 Reporting is a directed acyclic graph. The graph displays each person once and all visible reporting links. The tree can show a person under multiple managers; totals deduplicate shared descendants and tasks. A focused branch shows only people reachable from that focus.
 
@@ -119,7 +125,7 @@ The UI includes labelled controls, safe areas, system text scaling, Android back
 
 ## 5. Data model
 
-The PostgreSQL application schema is version **7**. Foreign keys enforce relationships; IDs, dates and timestamps are stored as text unless noted. PK = primary key; FK = foreign key; nullable columns are identified below. The diagram shows relationships; the tables following it are authoritative for columns.
+The PostgreSQL application schema is version **8**, which adds `teams` and `team_members` to version 7. Existing version 7 databases are upgraded automatically on startup. Foreign keys enforce relationships; IDs, dates and timestamps are stored as text unless noted. PK = primary key; FK = foreign key; nullable columns are identified below. The diagram shows relationships; the tables following it are authoritative for columns.
 
 ```mermaid
 erDiagram
@@ -146,6 +152,9 @@ erDiagram
     USERS ||--o{ NOTIFICATIONS : receives
     PROJECTS ||--o{ NOTIFICATIONS : concerns
     USERS ||--o{ DEVICES : registers
+    USERS ||--o{ TEAMS : creates
+    TEAMS ||--o{ TEAM_MEMBERS : has
+    USERS ||--o{ TEAM_MEMBERS : belongs
 ```
 
 | Table | Columns and constraints | Purpose |
@@ -163,8 +172,10 @@ erDiagram
 | `preferences` | `user_id` PK/FK → users; `daily_time`, `push`, `urgent`, `quiet_start`, `quiet_end`, `muted_projects`, `project_filter`, `task_filter` | Per-user inbox/push settings; boolean flags are integers and `muted_projects` is JSON text. |
 | `notifications` | `id` PK; `user_id` FK → users; `project_id` FK → projects; `kind`, `snapshot`, `scope_key`, `created_at`, nullable `read_at`, integer `push_sent`; unique (`user_id`, `project_id`, `kind`, `created_at`) | Per-recipient grouped inbox snapshots; `snapshot` contains JSON summary, task ownership, risks, reminders and escalation information. |
 | `devices` | `token` PK; `user_id` FK → users | Expo push tokens registered to an account. |
+| `teams` | `id` PK; `name`; `created_by` FK → users; `created_at` | Named group of people; manageable by anyone whose scope includes the creator. |
+| `team_members` | Composite PK (`team_id`, `user_id`); `team_id` FK → teams (cascade delete); `user_id` FK → users | Team membership. |
 
-Indexes cover task owner, task project, user parent, reporting manager and username. PostgreSQL schema initialization is coordinated between instances; application transactions use dedicated connections. Accepted legacy parent links are represented in `users.parent_id` and remain distinct from additional consent-based reporting links.
+Indexes cover task owner, task project, user parent, reporting manager, team member and username. PostgreSQL schema initialization is coordinated between instances; application transactions use dedicated connections. Accepted legacy parent links are represented in `users.parent_id` and remain distinct from additional consent-based reporting links.
 
 ## 6. API overview
 
@@ -176,7 +187,9 @@ All paths below are relative to the API host. Except health, signup and login, r
 | `POST /api/signup` | Create independent account using `name`, `email`, `password`, `title`, `team`. |
 | `POST /api/login` / `POST /api/logout` | Create a session using `email` (email or username) and `password`; end current session. |
 | `GET /api/workspace` | Effective user, scoped people/tasks/projects, summaries, preferences, reporting and delegation lists. |
-| `POST /api/projects` / `PATCH /api/projects/:id` | Create with `name`, `owner_id`, `due_date`; owner updates `phase`. |
+| `POST /api/projects` / `PATCH /api/projects/:id` | Create with `name`, `owner_id`, `due_date`; update `name` and/or `due_date`, and (owner only) `phase`. |
+| `DELETE /api/projects/:id` / `DELETE /api/tasks/:id` | Delete a project with its tasks and activity / delete a task and its activity. |
+| `POST /api/teams` / `PATCH /api/teams/:id` / `DELETE /api/teams/:id` | Create with `name` and `member_ids`; rename or replace visible members; delete. Teams are returned in `GET /api/workspace` as `teams`. |
 | `POST /api/tasks` / `GET /api/tasks/:id` | Create task with `title`, `project_id`, `owner_id`, `due_date` and optional phase/description/blocker; fetch details/activity. |
 | `PATCH /api/tasks/:id` / `POST /api/tasks/:id/comments` | Update any of `title`, `project_id`, `owner_id`, `due_date`, `description`, `phase` and `blocker` with required `version`; append a `message`. Project/assignee changes require a visible project and an authorized assignee within its branch. |
 | `GET /api/inbox` / `PATCH /api/inbox/:id` | Get visible notification groups / mark one read. |

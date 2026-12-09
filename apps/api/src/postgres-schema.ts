@@ -84,3 +84,19 @@ CREATE TABLE devices (
   token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id)
 );
 `;
+
+export const schemaVersion = 8;
+
+// v8 adds named teams on top of the v7 base schema.
+export const postgresTeamsSchema = `
+CREATE TABLE teams (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE TABLE team_members (
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  PRIMARY KEY (team_id, user_id)
+);
+CREATE INDEX team_members_user ON team_members(user_id);
+`;

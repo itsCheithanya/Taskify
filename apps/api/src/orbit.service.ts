@@ -212,6 +212,7 @@ export class OrbitService {
         const branch = new Set((await scopePeople(this.db, project.branch_id)).map((person) => person.id));
         return { ...project, assignable_owner_ids: people.filter((person) => branch.has(person.id)).map((person) => person.id) };
       })),
+      teams: await this.teamsFor(user, people),
       summary: summarize(tasks, date),
       projectSummary: {
         total: projects.length,
@@ -429,12 +430,151 @@ export class OrbitService {
     return { id };
   }
   async updateProject(user: Person, id: string, body: unknown) {
-    if (!(await this.context(user)).projects.some((p) => p.id === id && p.owner_id === user.id))
-      throw unavailable();
-    const { phase } = z
-      .object({ phase: z.enum(["Done", "In progress", "Not started"]) })
+    const { people, projects } = await this.context(user);
+    const project = projects.find((p) => p.id === id);
+    if (!project || !people.some((p) => p.id === project.owner_id)) throw unavailable();
+    const input = z
+      .object({
+        name: z.string().trim().min(2).max(100).optional(),
+        due_date: dateSchema.optional(),
+        phase: z.enum(["Done", "In progress", "Not started"]).optional(),
+      })
+      .refine((value) => Object.values(value).some((v) => v !== undefined), {
+        message: "Nothing to update.",
+      })
       .parse(body);
-    (await this.db.prepare("UPDATE projects SET phase=? WHERE id=?").run(phase, id));
+    if (input.phase !== undefined && project.owner_id !== user.id) throw unavailable();
+    (await this.db
+      .prepare("UPDATE projects SET name=COALESCE(?,name), due_date=COALESCE(?,due_date), phase=COALESCE(?,phase) WHERE id=?")
+      .run(input.name ?? null, input.due_date ?? null, input.phase ?? null, id));
+    return { ok: true };
+  }
+  async deleteProject(user: Person, id: string) {
+    const { people, tasks, projects } = await this.context(user);
+    const project = projects.find((p) => p.id === id);
+    if (!project || !people.some((p) => p.id === project.owner_id)) throw unavailable();
+    const all = await this.db.prepare("SELECT id FROM tasks WHERE project_id=?").all(id);
+    // Refuse to remove work the caller cannot see.
+    if (all.some((row) => !tasks.some((t) => t.id === row.id)))
+      throw new ForbiddenException(
+        "This project has tasks outside your reporting scope, so it cannot be deleted.",
+      );
+    (await this.db.exec("BEGIN"));
+    try {
+      (await this.db
+        .prepare("DELETE FROM activity WHERE task_id IN (SELECT id FROM tasks WHERE project_id=?)")
+        .run(id));
+      (await this.db.prepare("DELETE FROM tasks WHERE project_id=?").run(id));
+      (await this.db.prepare("DELETE FROM notifications WHERE project_id=?").run(id));
+      (await this.db.prepare("DELETE FROM projects WHERE id=?").run(id));
+      (await this.db.exec("COMMIT"));
+    } catch (error) {
+      (await this.db.exec("ROLLBACK"));
+      throw error;
+    }
+    return { ok: true };
+  }
+  async deleteTask(user: Person, id: string) {
+    if (!(await this.context(user)).tasks.some((t) => t.id === id)) throw unavailable();
+    (await this.db.exec("BEGIN"));
+    try {
+      (await this.db.prepare("DELETE FROM activity WHERE task_id=?").run(id));
+      (await this.db.prepare("DELETE FROM tasks WHERE id=?").run(id));
+      (await this.db.exec("COMMIT"));
+    } catch (error) {
+      (await this.db.exec("ROLLBACK"));
+      throw error;
+    }
+    (await refreshInbox(this.db, this.timezone, this.now()));
+    return { ok: true };
+  }
+  // Teams are visible to members and to anyone whose scope includes the creator.
+  // Member lists are always trimmed to the viewer's scope.
+  private async teamsFor(user: Person, people: Person[]) {
+    const visible = new Set(people.map((p) => p.id));
+    const teams = await this.db
+      .prepare(
+        `SELECT id,name,created_by,created_at FROM teams
+         WHERE id IN (SELECT team_id FROM team_members WHERE user_id=?) OR created_by IN (${people.map(() => "?").join(",") || "NULL"})
+         ORDER BY lower(name), created_at`,
+      )
+      .all(user.id, ...people.map((p) => p.id));
+    if (!teams.length) return [];
+    const members = await this.db
+      .prepare(`SELECT team_id,user_id FROM team_members WHERE team_id IN (${teams.map(() => "?").join(",")})`)
+      .all(...teams.map((t) => t.id as string));
+    return teams.map((team) => ({
+      id: team.id as string,
+      name: team.name as string,
+      created_by: team.created_by as string,
+      created_at: team.created_at as string,
+      manageable: visible.has(team.created_by as string),
+      member_ids: members
+        .filter((m) => m.team_id === team.id && visible.has(m.user_id as string))
+        .map((m) => m.user_id as string),
+    }));
+  }
+  private teamInput(people: Person[], body: unknown, partial: boolean) {
+    const shape = z.object({
+      name: z.string().trim().min(2, "Team name needs at least 2 characters.").max(60),
+      member_ids: z.array(z.string()).max(200),
+    });
+    const input = (partial ? shape.partial() : shape).parse(body);
+    if (input.member_ids?.some((id) => !people.some((p) => p.id === id))) throw unavailable();
+    return { name: input.name, member_ids: input.member_ids && [...new Set(input.member_ids)] };
+  }
+  async createTeam(user: Person, body: unknown) {
+    const { people } = await this.context(user);
+    const input = this.teamInput(people, body, false);
+    const id = randomUUID();
+    (await this.db.exec("BEGIN"));
+    try {
+      (await this.db
+        .prepare("INSERT INTO teams(id,name,created_by,created_at) VALUES (?,?,?,?)")
+        .run(id, input.name!, user.id, new Date().toISOString()));
+      for (const member of input.member_ids!)
+        (await this.db.prepare("INSERT INTO team_members(team_id,user_id) VALUES (?,?)").run(id, member));
+      (await this.db.exec("COMMIT"));
+    } catch (error) {
+      (await this.db.exec("ROLLBACK"));
+      throw error;
+    }
+    return { id };
+  }
+  private async manageableTeam(user: Person, id: string) {
+    const { people } = await this.context(user);
+    const team = (await this.teamsFor(user, people)).find((t) => t.id === id);
+    if (!team) throw unavailable();
+    if (!team.manageable)
+      throw new ForbiddenException("Only the team creator or their managers can change this team.");
+    return { people, team };
+  }
+  async updateTeam(user: Person, id: string, body: unknown) {
+    const { people } = await this.manageableTeam(user, id);
+    const input = this.teamInput(people, body, true);
+    (await this.db.exec("BEGIN"));
+    try {
+      if (input.name !== undefined)
+        (await this.db.prepare("UPDATE teams SET name=? WHERE id=?").run(input.name, id));
+      if (input.member_ids !== undefined) {
+        // Members outside the editor's scope are kept untouched.
+        const visible = people.map((p) => p.id);
+        (await this.db
+          .prepare(`DELETE FROM team_members WHERE team_id=? AND user_id IN (${visible.map(() => "?").join(",")})`)
+          .run(id, ...visible));
+        for (const member of input.member_ids)
+          (await this.db.prepare("INSERT INTO team_members(team_id,user_id) VALUES (?,?)").run(id, member));
+      }
+      (await this.db.exec("COMMIT"));
+    } catch (error) {
+      (await this.db.exec("ROLLBACK"));
+      throw error;
+    }
+    return { ok: true };
+  }
+  async deleteTeam(user: Person, id: string) {
+    await this.manageableTeam(user, id);
+    (await this.db.prepare("DELETE FROM teams WHERE id=?").run(id));
     return { ok: true };
   }
   async inbox(user: Person) {

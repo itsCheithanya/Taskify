@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import pg from "pg";
 import { seedDatabase } from "./database.ts";
-import { postgresSchema, postgresTables } from "./postgres-schema.ts";
+import { postgresSchema, postgresTables, postgresTeamsSchema, schemaVersion } from "./postgres-schema.ts";
 
 type Value = string | number | bigint | Uint8Array | null;
 type Row = Record<string, unknown>;
@@ -34,10 +34,14 @@ async function initializePostgres(client: pg.PoolClient) {
       await client.query(postgresSchema);
     } else if (objects.rows.some((row) => row.name === "orbit_schema_version")) {
       const version = await client.query<{ version: number }>("SELECT version FROM orbit_schema_version");
-      if (version.rows.length !== 1 || version.rows[0]?.version !== 7)
-        throw new Error("Unsupported PostgreSQL schema version; expected version 7.");
-      await client.query("COMMIT");
-      return;
+      const current = version.rows.length === 1 ? version.rows[0]?.version : undefined;
+      if (current === schemaVersion) {
+        await client.query("COMMIT");
+        return;
+      }
+      if (current !== 7)
+        throw new Error(`Unsupported PostgreSQL schema version; expected version 7 or ${schemaVersion}.`);
+      await client.query("DROP TABLE orbit_schema_version");
     } else {
       // Migration imports exactly these tables; reject partial or foreign schemas.
       const actual = objects.rows.map((row) => row.name).sort();
@@ -67,8 +71,11 @@ async function initializePostgres(client: pg.PoolClient) {
       if (JSON.stringify(actualShape) !== JSON.stringify(expectedShape))
         throw new Error("Unknown PostgreSQL schema; migrated tables do not match Orbit v7.");
     }
-    await client.query("CREATE TABLE orbit_schema_version (version INTEGER PRIMARY KEY CHECK (version = 7))");
-    await client.query("INSERT INTO orbit_schema_version VALUES (7)");
+    await client.query(postgresTeamsSchema);
+    await client.query(
+      `CREATE TABLE orbit_schema_version (version INTEGER PRIMARY KEY CHECK (version = ${schemaVersion}))`,
+    );
+    await client.query(`INSERT INTO orbit_schema_version VALUES (${schemaVersion})`);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

@@ -126,6 +126,10 @@ The seed reproduces the design's **12 projects / 128 tasks** snapshot: 78 Done, 
 - Project progress, Board, people and recent task changes. Project owners can set project status independently of task phases; other views derive status only from their visible tasks.
 - Task details and editing: change title, project, assignee, due date, description, phase and blocker; comments and activity; completion actor/time and optimistic concurrency.
 - Project creation and task assignment for every account with authorized owner selection; native date picker on iOS/Android.
+- **Full CRUD**: rename/reschedule or delete a project (deletes its tasks and activity) from the project header's edit button, and delete a task from its details sheet. Deletes use an inline two-step confirmation.
+- **Teams**: Teams > **Teams** groups people into named teams with a combined team board. Anyone can create a team from people in their scope; teams created inside your scope are editable by you. Deleting a team leaves its people and tasks untouched.
+- **Jira-style people filter** on project boards, team boards and task snapshots: an avatar row (with +N overflow) toggles one or more assignees, and the **People** button opens a searchable checklist that can also select a whole team. Tapping a person on a project's People tab opens the board filtered to them.
+- Descriptions accept links: `https://` and `www.` addresses become tappable in task details, an **Add a link** helper validates and appends URLs, and the description editor grows, scrolls and stays above the keyboard.
 - Grouped, dated daily briefs; deduplicated deadline/blocker groups; unread/read state and live-vs-snapshot labels.
 - Persisted notification preferences, quiet hours and project mutes.
 - **Deadline escalation**: overdue, not-Done work is automatically surfaced to every ancestor in the owner's reporting chain, not only their direct manager.

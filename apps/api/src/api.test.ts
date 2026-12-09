@@ -835,3 +835,90 @@ test("only a person's own real identity can manage who may view their workspace 
 
   });
 });
+async function freshLogins() {
+  for (const id of ["ceo", "maya", "alex", "leo", "nina", "priya", "jordan"]) {
+    if ((await call("/workspace", id)).status === 200) continue;
+    const login = await call<{ token: string }>("/login", undefined, "POST", { email: `${id}@orbit.demo`, password });
+    assert.equal(login.status, 200);
+    tokens[id] = login.data.token;
+  }
+}
+test("tasks can be deleted only inside the caller's scope", async () => {
+  await freshLogins();
+  return db.runInContext(async () => {
+    const project = await call<{ id: string }>("/projects", "alex", "POST", {
+      name: "Deletion project", owner_id: "alex", due_date: "2026-12-20",
+    });
+    assert.equal(project.status, 201);
+    const task = await call<{ id: string }>("/tasks", "alex", "POST", {
+      title: "Disposable task", project_id: project.data.id, owner_id: "leo", due_date: "2026-12-10",
+    });
+    assert.equal(task.status, 201);
+    await call(`/tasks/${task.data.id}/comments`, "leo", "POST", { message: "Context" });
+    assert.equal((await call(`/tasks/${task.data.id}`, "jordan", "DELETE")).status, 404);
+    assert.equal((await call(`/tasks/${task.data.id}`, "alex", "DELETE")).status, 200);
+    assert.equal((await call(`/tasks/${task.data.id}`, "alex")).status, 404);
+    assert.equal((await call(`/tasks/${task.data.id}`, "alex", "DELETE")).status, 404);
+    const activity = await db.prepare("SELECT count(*)::int AS n FROM activity WHERE task_id=?").get(task.data.id);
+    assert.equal(activity?.n, 0);
+  });
+});
+test("projects can be renamed, rescheduled and deleted with their tasks", async () => {
+  await freshLogins();
+  return db.runInContext(async () => {
+    const project = await call<{ id: string }>("/projects", "alex", "POST", {
+      name: "Editable project", owner_id: "alex", due_date: "2026-12-20",
+    });
+    const task = await call<{ id: string }>("/tasks", "alex", "POST", {
+      title: "Child task", project_id: project.data.id, owner_id: "nina", due_date: "2026-12-10",
+    });
+    assert.equal(task.status, 201);
+    const path = `/projects/${project.data.id}`;
+    assert.equal((await call(path, "maya", "PATCH", { name: "Renamed project", due_date: "2027-01-15" })).status, 200);
+    assert.equal((await call(path, "leo", "PATCH", { name: "Not allowed" })).status, 404);
+    assert.equal((await call(path, "maya", "PATCH", {})).status, 400);
+    assert.equal((await call(path, "maya", "PATCH", { phase: "Done" })).status, 404);
+    const ws = await call<{ projects: { id: string; name: string; due_date: string; phase: string }[] }>("/workspace", "alex");
+    const updated = ws.data.projects.find((p) => p.id === project.data.id);
+    assert.equal(updated?.name, "Renamed project");
+    assert.equal(updated?.due_date, "2027-01-15");
+    assert.equal(updated?.phase, "Not started");
+    assert.equal((await call(path, "jordan", "DELETE")).status, 404);
+    assert.equal((await call(path, "nina", "DELETE")).status, 404);
+    assert.equal((await call(path, "maya", "DELETE")).status, 200);
+    assert.equal((await call(`/tasks/${task.data.id}`, "alex")).status, 404);
+    const after = await call<{ projects: { id: string }[] }>("/workspace", "alex");
+    assert(!after.data.projects.some((p) => p.id === project.data.id));
+  });
+});
+test("teams are scoped to the creator's branch and keep hidden members on edit", async () => {
+  await freshLogins();
+  return db.runInContext(async () => {
+    type Team = { id: string; name: string; member_ids: string[]; manageable: boolean };
+    const teams = async (user: string) =>
+      (await call<{ teams: Team[] }>("/workspace", user)).data.teams;
+    assert.equal((await call("/teams", "jordan", "POST", { name: "Bad", member_ids: ["alex"] })).status, 404);
+    assert.equal((await call("/teams", "maya", "POST", { name: "x", member_ids: [] })).status, 400);
+    const created = await call<{ id: string }>("/teams", "maya", "POST", {
+      name: "Platform squad", member_ids: ["alex", "priya", "alex"],
+    });
+    assert.equal(created.status, 201);
+    const id = created.data.id;
+    const mine = (await teams("maya")).find((t) => t.id === id);
+    assert.deepEqual(mine?.member_ids.sort(), ["alex", "priya"]);
+    assert.equal(mine?.manageable, true);
+    const asMember = (await teams("alex")).find((t) => t.id === id);
+    assert.deepEqual(asMember?.member_ids, ["alex"]);
+    assert.equal(asMember?.manageable, false);
+    assert(!(await teams("jordan")).some((t) => t.id === id));
+    assert.equal((await call(`/teams/${id}`, "alex", "PATCH", { name: "Mine now" })).status, 403);
+    assert.equal((await call(`/teams/${id}`, "jordan", "DELETE")).status, 404);
+    assert.equal((await call(`/teams/${id}`, "ceo", "PATCH", { member_ids: ["alex", "priya", "jordan"] })).status, 200);
+    assert.equal((await call(`/teams/${id}`, "maya", "PATCH", { name: "Core squad", member_ids: ["alex"] })).status, 200);
+    const company = (await teams("ceo")).find((t) => t.id === id);
+    assert.equal(company?.name, "Core squad");
+    assert.deepEqual(company?.member_ids.sort(), ["alex", "jordan"]);
+    assert.equal((await call(`/teams/${id}`, "maya", "DELETE")).status, 200);
+    assert(!(await teams("ceo")).some((t) => t.id === id));
+  });
+});

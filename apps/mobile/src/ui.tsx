@@ -1,6 +1,8 @@
-import React from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -9,11 +11,12 @@ import {
   Text,
   TextInput,
   View,
-  KeyboardAvoidingView,
 } from "react-native";
+import type { StyleProp, TextStyle } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Phase, Summary } from "./types";
+import { splitLinks } from "./links";
 
 export const c = {
   bg: "#F6F8F9",
@@ -112,6 +115,7 @@ export function Action({
   disabled,
   busy,
   label,
+  danger,
 }: {
   children: React.ReactNode;
   onPress: () => void;
@@ -119,7 +123,9 @@ export function Action({
   disabled?: boolean;
   busy?: boolean;
   label?: string;
+  danger?: boolean;
 }) {
+  const tint = danger ? c.red : c.green;
   return (
     <Pressable
       accessibilityRole="button"
@@ -130,12 +136,13 @@ export function Action({
       onPress={onPress}
       style={({ pressed }) => [
         s.button,
-        secondary && { backgroundColor: c.white, borderWidth: 1, borderColor: c.line },
+        danger && { backgroundColor: c.red },
+        secondary && { backgroundColor: c.white, borderWidth: 1, borderColor: danger ? "#E9B9BE" : c.line },
         { opacity: disabled || busy ? 0.5 : pressed ? 0.7 : 1 },
       ]}
     >
-      {busy && <ActivityIndicator size="small" color={secondary ? c.green : c.white} />}
-      <Text style={{ color: secondary ? c.green : c.white, fontSize: 14, fontWeight: "700" }}>
+      {busy && <ActivityIndicator size="small" color={secondary ? tint : c.white} />}
+      <Text style={{ color: secondary ? tint : c.white, fontSize: 14, fontWeight: "700" }}>
         {children}
       </Text>
     </Pressable>
@@ -408,6 +415,8 @@ export function Field({
   multiline,
   secure,
   keyboardType,
+  hint,
+  maxLength,
 }: {
   label: string;
   value: string;
@@ -415,23 +424,139 @@ export function Field({
   placeholder?: string;
   multiline?: boolean;
   secure?: boolean;
-  keyboardType?: "default" | "email-address";
+  keyboardType?: "default" | "email-address" | "url";
+  hint?: string;
+  maxLength?: number;
 }) {
+  const sheet = useContext(SheetContext);
+  const [focused, setFocused] = useState(false);
   return (
     <View style={{ gap: 8 }}>
       <Text style={s.label}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
+        accessibilityHint={hint}
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
         placeholderTextColor={c.muted}
         secureTextEntry={secure}
-        autoCapitalize="none"
+        autoCapitalize={multiline ? "sentences" : "none"}
+        autoCorrect={!!multiline}
         keyboardType={keyboardType}
+        maxLength={maxLength}
         multiline={multiline}
-        style={[s.input, multiline && { minHeight: 100, textAlignVertical: "top" }]}
+        scrollEnabled={multiline}
+        onFocus={() => {
+          setFocused(true);
+          sheet?.reveal();
+        }}
+        onBlur={() => setFocused(false)}
+        style={[
+          s.input,
+          focused && { borderColor: c.green },
+          multiline && { minHeight: 120, maxHeight: 240, lineHeight: 22, textAlignVertical: "top" },
+        ]}
       />
+      {(!!hint || maxLength !== undefined) && (
+        <View style={s.between}>
+          <Text style={[s.muted, { flex: 1, fontSize: 12 }]}>{hint}</Text>
+          {maxLength !== undefined && multiline && (
+            <Text style={[s.muted, { fontSize: 12 }]}>
+              {value.length}/{maxLength}
+            </Text>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+/** Text that turns http(s) and www addresses into tappable links. */
+export function LinkedText({ text, style }: { text: string; style?: StyleProp<TextStyle> }) {
+  return (
+    <Text style={style} selectable>
+      {splitLinks(text).map((part, index) =>
+        part.url ? (
+          <Text
+            key={index}
+            accessibilityRole="link"
+            accessibilityHint="Opens in your browser"
+            onPress={() => {
+              void Linking.openURL(part.url!);
+            }}
+            style={{ color: c.blue, textDecorationLine: "underline" }}
+          >
+            {part.text}
+          </Text>
+        ) : (
+          <React.Fragment key={index}>{part.text}</React.Fragment>
+        ),
+      )}
+    </Text>
+  );
+}
+/** Two-step destructive action; works on web where native alerts are unavailable. */
+export function ConfirmDelete({
+  label,
+  message,
+  onConfirm,
+  disabled,
+}: {
+  label: string;
+  message: string;
+  onConfirm: () => Promise<void>;
+  disabled?: boolean;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!confirming)
+    return (
+      <Action secondary danger disabled={disabled} onPress={() => setConfirming(true)}>
+        {label}
+      </Action>
+    );
+  return (
+    <View
+      accessibilityRole="alert"
+      style={{ backgroundColor: c.redBg, borderRadius: 16, padding: 16, gap: 16 }}
+    >
+      <View style={[s.row, { alignItems: "flex-start" }]}>
+        <Icon name="trash-outline" color={c.red} size={20} />
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={[s.label, { color: c.red }]}>{label}?</Text>
+          <Text style={[s.muted, { color: c.ink }]}>{message}</Text>
+        </View>
+      </View>
+      {!!error && <Text style={{ color: c.red, fontSize: 13 }}>{error}</Text>}
+      <View style={s.row}>
+        <View style={{ flex: 1 }}>
+          <Action secondary disabled={busy} onPress={() => setConfirming(false)}>
+            Keep it
+          </Action>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Action
+            danger
+            busy={busy}
+            disabled={disabled}
+            onPress={() => {
+              void (async () => {
+                setBusy(true);
+                setError("");
+                try {
+                  await onConfirm();
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : "Could not delete. Please retry.");
+                  setBusy(false);
+                }
+              })();
+            }}
+          >
+            Delete
+          </Action>
+        </View>
+      </View>
     </View>
   );
 }
@@ -450,6 +575,25 @@ export function ErrorBox({ message, retry }: { message: string; retry?: () => vo
     </View>
   );
 }
+const SheetContext = createContext<{ reveal: () => void } | null>(null);
+function useKeyboardHeight() {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const ios = Platform.OS === "ios";
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (event) =>
+      setHeight(event.endCoordinates.height),
+    );
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () =>
+      setHeight(0),
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return height;
+}
 export function Sheet({
   title,
   children,
@@ -464,16 +608,35 @@ export function Sheet({
   onRetry?: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  // Android is edge-to-edge, so the keyboard overlays modals unless we pad for it ourselves.
+  const keyboard = useKeyboardHeight();
+  const scroll = useRef<ScrollView>(null);
+  const content = useRef<View>(null);
+  const viewport = useRef({ offset: 0, height: 0 });
+  const reveal = useRef(() => {
+    setTimeout(() => {
+      const input = TextInput.State.currentlyFocusedInput?.();
+      if (!input || !content.current) return;
+      input.measureLayout(content.current, (_x, y, _w, h) => {
+        const { offset, height } = viewport.current;
+        if (y < offset + 8 || y + Math.min(h, 160) > offset + height - 16)
+          scroll.current?.scrollTo({ y: Math.max(0, y - 56), animated: true });
+      });
+    }, 250);
+  }).current;
+  useEffect(() => {
+    if (keyboard) reveal();
+  }, [keyboard, reveal]);
   return (
     <Modal visible transparent animationType="none" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      <View
         style={{
           flex: 1,
           justifyContent: "flex-end",
           backgroundColor: "rgba(12,35,30,0.42)",
           alignItems: "center",
           paddingTop: insets.top + 16,
+          paddingBottom: keyboard,
         }}
       >
         <Pressable
@@ -487,10 +650,11 @@ export function Sheet({
             backgroundColor: c.bg,
             width: "100%",
             maxWidth: 580,
-            maxHeight: "94%",
+            maxHeight: "100%",
+            flexShrink: 1,
             borderTopLeftRadius: 26,
             borderTopRightRadius: 26,
-            paddingBottom: Math.max(insets.bottom, 24),
+            paddingBottom: keyboard ? 8 : Math.max(insets.bottom, 24),
           }}
         >
           <View
@@ -501,20 +665,32 @@ export function Sheet({
             </Text>
             <IconButton name="close-outline" label="Close" onPress={onClose} />
           </View>
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ padding: 22, gap: 18 }}
-          >
-            {offline && (
-              <ErrorBox
-                message="Connection unavailable. Your draft is preserved; reconnect before saving."
-                retry={onRetry}
-              />
-            )}
-            {children}
-          </ScrollView>
+          <SheetContext.Provider value={{ reveal }}>
+            <ScrollView
+              ref={scroll}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="none"
+              scrollEventThrottle={32}
+              onScroll={(event) => {
+                viewport.current.offset = event.nativeEvent.contentOffset.y;
+              }}
+              onLayout={(event) => {
+                viewport.current.height = event.nativeEvent.layout.height;
+              }}
+            >
+              <View ref={content} collapsable={false} style={{ padding: 22, gap: 18 }}>
+                {offline && (
+                  <ErrorBox
+                    message="Connection unavailable. Your draft is preserved; reconnect before saving."
+                    retry={onRetry}
+                  />
+                )}
+                {children}
+              </View>
+            </ScrollView>
+          </SheetContext.Provider>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }

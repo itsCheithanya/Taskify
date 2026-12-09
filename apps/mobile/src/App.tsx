@@ -22,9 +22,10 @@ import { Action, Avatar, ErrorBox, Field, Icon, IconButton, Sheet, c, s } from "
 import { Inbox, MyWork, Overview, ProjectDetail, Projects, Teams } from "./screens";
 import { KanbanBoard } from "./KanbanBoard";
 import type { MoveTask } from "./KanbanBoard";
-import { filterTasks } from "./board-model";
+import { boardPeople, filterByOwners, filterTasks } from "./board-model";
+import { PeopleFilter } from "./PeopleFilter";
 import { Chip, Empty, Search } from "./ui";
-import { CreateSheet, PreferencesSheet, TaskSheet, prefsInput } from "./forms";
+import { CreateSheet, PreferencesSheet, ProjectSheet, TaskSheet, prefsInput } from "./forms";
 import type { Api } from "./forms";
 
 import { homeTab, tabs } from "./navigation";
@@ -276,6 +277,8 @@ function Orbit() {
   const [taskFilter, setTaskFilter] = useState<Filter>("All");
   const [snapshotFilter, setSnapshotFilter] = useState<Filter | null>(null);
   const [snapshotQuery, setSnapshotQuery] = useState("");
+  const [snapshotPeople, setSnapshotPeople] = useState<string[]>([]);
+  const [editProject, setEditProject] = useState(false);
   const [create, setCreate] = useState(false);
   const [createPhase, setCreatePhase] = useState<Phase>("Not started");
   const [preferences, setPreferences] = useState(false);
@@ -995,6 +998,7 @@ function Orbit() {
                   await api(`/projects/${selectedProject.id}`, "PATCH", { phase });
                   await refresh();
                 }}
+                onEdit={() => setEditProject(true)}
               />
             ) : tab === "Overview" ? (
               <Overview
@@ -1006,6 +1010,7 @@ function Orbit() {
                 onTasks={(f) => {
                   setSnapshotFilter(f);
                   setSnapshotQuery("");
+                  setSnapshotPeople([]);
                 }}
                 onTeam={(id) => {
                   setTeamFocus(id);
@@ -1027,6 +1032,10 @@ function Orbit() {
                 data={workspace}
                 onTask={setTaskId}
                 initialFocus={teamFocus}
+                api={api}
+                offline={offline}
+                onSaved={refresh}
+                onMove={moveTask}
               />
             ) : tab === "Inbox" ? (
               <Inbox
@@ -1085,6 +1094,31 @@ function Orbit() {
           offline={offline}
           onClose={() => setTaskId(null)}
           onSaved={refresh}
+          onDeleted={async () => {
+            setTaskId(null);
+            await refresh();
+            setNotice("Task deleted.");
+          }}
+        />
+      )}
+      {editProject && selectedProject && (
+        <ProjectSheet
+          key={selectedProject.id}
+          project={selectedProject}
+          taskCount={workspace.tasks.filter((t) => t.project_id === selectedProject.id).length}
+          api={api}
+          offline={offline}
+          onClose={() => setEditProject(false)}
+          onSaved={async () => {
+            await refresh();
+            setNotice("Project updated.");
+          }}
+          onDeleted={async () => {
+            setEditProject(false);
+            setProjectId(null);
+            await refresh();
+            setNotice("Project deleted.");
+          }}
         />
       )}
       {snapshotFilter && !taskId && (
@@ -1113,8 +1147,18 @@ function Orbit() {
               ),
             )}
           </ScrollView>
+          <PeopleFilter
+            entries={boardPeople(filterTasks(workspace.tasks, snapshotFilter, snapshotQuery), workspace.people)}
+            selected={snapshotPeople}
+            onChange={setSnapshotPeople}
+            teams={workspace.teams}
+            userId={workspace.user.id}
+          />
           <KanbanBoard
-            tasks={filterTasks(workspace.tasks, snapshotFilter, snapshotQuery)}
+            tasks={filterByOwners(
+              filterTasks(workspace.tasks, snapshotFilter, snapshotQuery),
+              snapshotPeople,
+            )}
             onTask={setTaskId}
             onMove={moveTask}
             offline={offline}

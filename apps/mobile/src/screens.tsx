@@ -3,7 +3,17 @@ import { Pressable, ScrollView, Text, View, useWindowDimensions } from "react-na
 import type { Filter, Notice, Person, Phase, Project, Summary, Task, Workspace } from "./types";
 import { KanbanBoard, KanbanTaskCard } from "./KanbanBoard";
 import type { MoveTask } from "./KanbanBoard";
-import { filterTasks, parentIds, personalTasks, reportingBranches } from "./board-model";
+import {
+  boardPeople,
+  filterByOwners,
+  filterTasks,
+  parentIds,
+  personalTasks,
+  reportingBranches,
+} from "./board-model";
+import { PeopleFilter } from "./PeopleFilter";
+import { TeamsPanel } from "./teams";
+import type { Api } from "./forms";
 import { HierarchyGraph } from "./HierarchyGraph";
 import {
   Action,
@@ -483,6 +493,7 @@ export function ProjectDetail({
   onRetry,
   offline,
   onMove,
+  onEdit,
 }: {
   project: Project;
   data: Workspace;
@@ -493,17 +504,21 @@ export function ProjectDetail({
   onRetry: () => Promise<void>;
   offline: boolean;
   onMove: MoveTask;
+  onEdit: () => void;
 }) {
   const [tab, setTab] = useState("Board");
   const [filter, setFilter] = useState<Filter>("All");
   const [query, setQuery] = useState("");
+  const [owners, setOwners] = useState<string[]>([]);
   const [editPhase, setEditPhase] = useState(false);
   const [phaseDraft, setPhaseDraft] = useState(p.phase);
   const [phaseBusy, setPhaseBusy] = useState(false);
   const [phaseError, setPhaseError] = useState("");
   const tasks = data.tasks.filter((t) => t.project_id === p.id);
-  const selected = filterTasks(tasks, filter, query);
+  const narrowed = filterTasks(tasks, filter, query);
+  const selected = filterByOwners(narrowed, owners);
   const people = data.people.filter((person) => tasks.some((t) => t.owner_id === person.id));
+  const canEdit = data.people.some((person) => person.id === p.owner_id);
   return (
     <View style={{ gap: 22 }}>
       <Pressable
@@ -523,7 +538,10 @@ export function ProjectDetail({
             {p.team} / {p.owner_name}
           </Text>
         </View>
-        <IconButton name="add" filled label="Assign a task" onPress={() => onCreate()} />
+        <View style={[s.row, { gap: 8 }]}>
+          {canEdit && <IconButton name="create-outline" label="Edit or delete project" onPress={onEdit} />}
+          <IconButton name="add" filled label="Assign a task" onPress={() => onCreate()} />
+        </View>
       </View>
       <View style={s.between}>
         <Badge phase={p.phase} />
@@ -611,6 +629,13 @@ export function ProjectDetail({
       {tab === "Board" && (
         <>
           <Search value={query} onChange={setQuery} placeholder="Search scoped tasks" />
+          <PeopleFilter
+            entries={boardPeople(narrowed, data.people)}
+            selected={owners}
+            onChange={setOwners}
+            teams={data.teams}
+            userId={data.user.id}
+          />
           {filter !== "All" && (
             <View style={s.row}>
               <Chip title={`${filter} / Clear`} active onPress={() => setFilter("All")} />
@@ -639,6 +664,7 @@ export function ProjectDetail({
               onPress={() => {
                 setQuery("");
                 setFilter("All");
+                setOwners([]);
               }}
             />
           )}
@@ -646,7 +672,18 @@ export function ProjectDetail({
       )}
       {tab === "People" &&
         people.map((person) => (
-          <View style={[s.card, s.row]} key={person.id}>
+          <Pressable
+            key={person.id}
+            accessibilityRole="button"
+            accessibilityLabel={`${person.name}, ${tasks.filter((t) => t.owner_id === person.id).length} tasks. Show their tasks.`}
+            onPress={() => {
+              setOwners([person.id]);
+              setFilter("All");
+              setQuery("");
+              setTab("Board");
+            }}
+            style={({ pressed }) => [s.card, s.row, { opacity: pressed ? 0.7 : 1 }]}
+          >
             <Avatar name={person.name} />
             <View style={{ flex: 1 }}>
               <Text style={s.label}>{person.name}</Text>
@@ -655,7 +692,8 @@ export function ProjectDetail({
             <Text style={s.muted}>
               {tasks.filter((t) => t.owner_id === person.id).length} tasks
             </Text>
-          </View>
+            <Icon name="chevron-forward" size={18} />
+          </Pressable>
         ))}
       {tab === "Activity" && (
         <>
@@ -725,13 +763,21 @@ export function Teams({
   data,
   onTask,
   initialFocus,
+  api,
+  offline,
+  onSaved,
+  onMove,
 }: {
   data: Workspace;
   onTask: (id: string) => void;
   initialFocus?: string;
+  api: Api;
+  offline: boolean;
+  onSaved: () => Promise<void>;
+  onMove: MoveTask;
 }) {
   const [projectId, setProjectId] = useState("all");
-  const [mode, setMode] = useState<"Graph" | "Tree">("Graph");
+  const [mode, setMode] = useState<"Graph" | "Tree" | "Teams">("Graph");
   const [focusId, setFocusId] = useState(initialFocus ?? data.user.id);
   const [path, setPath] = useState<string[]>([initialFocus ?? data.user.id]);
   const [personWork, setPersonWork] = useState<Person | null>(null);
@@ -835,10 +881,12 @@ export function Teams({
     <View style={{ gap: 22 }}>
       <View style={{ gap: 7 }}>
         <Text accessibilityRole="header" style={s.title}>
-          Reporting hierarchy
+          {mode === "Teams" ? "Teams" : "Reporting hierarchy"}
         </Text>
         <Text style={s.muted}>
-          {data.user.team} / Your reporting tree
+          {mode === "Teams"
+            ? "Named groups of people you can filter work by"
+            : `${data.user.team} / Your reporting tree`}
         </Text>
       </View>
       <View style={[s.between, { flexWrap: "wrap" }]}>
@@ -846,7 +894,7 @@ export function Teams({
           accessibilityRole="tablist"
           style={[s.row, { padding: 4, borderRadius: 13, backgroundColor: "#E8EFEB", gap: 3 }]}
         >
-          {(["Graph", "Tree"] as const).map((view) => (
+          {(["Graph", "Tree", "Teams"] as const).map((view) => (
             <Pressable
               key={view}
               accessibilityRole="tab"
@@ -855,19 +903,25 @@ export function Teams({
               onPress={() => setMode(view)}
               style={({ pressed }) => ({
                 minHeight: 48,
-                minWidth: 105,
+                minWidth: 88,
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "center",
-                gap: 8,
-                paddingHorizontal: 18,
+                gap: 6,
+                paddingHorizontal: 12,
                 borderRadius: 10,
                 backgroundColor: mode === view ? c.white : "transparent",
                 opacity: pressed ? 0.65 : 1,
               })}
             >
               <Icon
-                name={view === "Graph" ? "git-network-outline" : "list-outline"}
+                name={
+                  view === "Graph"
+                    ? "git-network-outline"
+                    : view === "Tree"
+                      ? "list-outline"
+                      : "people-outline"
+                }
                 color={mode === view ? c.green : c.muted}
                 size={18}
               />
@@ -875,8 +929,19 @@ export function Teams({
             </Pressable>
           ))}
         </View>
-        <Text style={s.muted}>One hierarchy. Two ways to explore.</Text>
       </View>
+      {mode === "Teams" ? (
+        <TeamsPanel
+          data={data}
+          api={api}
+          offline={offline}
+          onSaved={onSaved}
+          onTask={onTask}
+          onMove={onMove}
+          onRetry={onSaved}
+        />
+      ) : (
+      <>
       <Search value={query} onChange={setQuery} placeholder="Find a person or team" />
       <ScrollView
         horizontal
@@ -965,6 +1030,8 @@ export function Teams({
           title="No involved people"
           message="No tasks from this project are assigned in your branch."
         />
+      )}
+      </>
       )}
       {personWork && data.people.some((p) => p.id === personWork.id) && (
         <Sheet title={`${personWork.name}'s branch`} onClose={() => setPersonWork(null)}>

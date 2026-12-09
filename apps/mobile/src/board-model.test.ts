@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterTasks, groupTasks, personalTasks, reportingGraph } from "./board-model.ts";
+import { boardPeople, filterByOwners, filterTasks, groupTasks, personalTasks, reportingGraph } from "./board-model.ts";
 import type { Person, Phase, Task } from "./types.ts";
 import { homeTab, tabs } from "./navigation.ts";
 
@@ -146,4 +146,14 @@ test("matrix reporting displays every link but counts shared descendants only on
   const filtered = reportingGraph(matrix, [task("one", "shared")], "head", true, "shared");
   assert.equal(filtered.nodes.length, 4);
   assert.equal(filtered.edges.length, 4);
+});
+
+test("person filter narrows the board to selected owners and lists busiest people first", () => {
+  const tasks = [task("A", "leaf"), task("B", "peer"), task("C", "peer"), task("D", "guide")];
+  assert.deepEqual(filterByOwners(tasks, []).length, 4);
+  assert.deepEqual(filterByOwners(tasks, ["peer", "guide"]).map((item) => item.id), ["B", "C", "D"]);
+  assert.deepEqual(
+    boardPeople(tasks, people).map(({ person, count }) => [person.id, count]),
+    [["peer", 2], ["guide", 1], ["leaf", 1]],
+  );
 });

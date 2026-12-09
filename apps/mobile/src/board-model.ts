@@ -178,3 +178,15 @@ export function reportingGraph(
     nodeHeight,
   };
 }
+export function filterByOwners(tasks: Task[], ownerIds: string[]) {
+  return ownerIds.length ? tasks.filter((task) => ownerIds.includes(task.owner_id)) : tasks;
+}
+/** People who own at least one of the tasks, busiest first, with their task counts. */
+export function boardPeople(tasks: Task[], people: Person[]) {
+  const counts = new Map<string, number>();
+  for (const task of tasks) counts.set(task.owner_id, (counts.get(task.owner_id) ?? 0) + 1);
+  return people
+    .filter((person) => counts.has(person.id))
+    .map((person) => ({ person, count: counts.get(person.id)! }))
+    .sort((a, b) => b.count - a.count || a.person.name.localeCompare(b.person.name));
+}

@@ -17,6 +17,7 @@ import {
   ReportingController,
   SessionGuard,
   TasksController,
+  TeamsController,
   WorkspaceController,
 } from "./controllers.ts";
 import { CLOCK, DATABASE, OrbitService, WORKER_ENABLED } from "./orbit.service.ts";
@@ -65,6 +66,7 @@ export class OrbitModule {
         WorkspaceController,
         TasksController,
         ProjectsController,
+        TeamsController,
         ReportingController,
         InboxController,
       ],

@@ -5,6 +5,7 @@ import pg from "pg";
 import { createApp } from "./app.ts";
 import { openRuntimeDatabase } from "./runtime-database.ts";
 import { deliverPush, refreshInbox } from "./notifications.ts";
+import { postgresSchema } from "./postgres-schema.ts";
 
 const connectionString = process.env.POSTGRES_TEST_URL;
 if (!connectionString) throw new Error("POSTGRES_TEST_URL is required for PostgreSQL API tests.");
@@ -143,7 +144,7 @@ test("unknown PostgreSQL versions and incomplete schemas are rejected without ch
   try {
     await admin.query(`CREATE SCHEMA "${versioned}"; CREATE SCHEMA "${partial}"`);
     await admin.query(`CREATE TABLE "${versioned}".orbit_schema_version(version INTEGER);
-      INSERT INTO "${versioned}".orbit_schema_version VALUES (8);
+      INSERT INTO "${versioned}".orbit_schema_version VALUES (99);
       CREATE TABLE "${partial}".users(id TEXT)`);
     for (const [schema, expected] of [[versioned, /Unsupported PostgreSQL schema version/], [partial, /Unknown PostgreSQL schema/]] as const) {
       const url = new URL(connectionString!);
@@ -151,12 +152,40 @@ test("unknown PostgreSQL versions and incomplete schemas are rejected without ch
       process.env.DATABASE_URL = url.toString();
       await assert.rejects(openRuntimeDatabase(), expected);
     }
-    assert.equal((await admin.query(`SELECT version FROM "${versioned}".orbit_schema_version`)).rows[0]?.version, 8);
+    assert.equal((await admin.query(`SELECT version FROM "${versioned}".orbit_schema_version`)).rows[0]?.version, 99);
     assert.equal((await admin.query(`SELECT count(*)::int AS n FROM "${partial}".users`)).rows[0]?.n, 0);
   } finally {
     if (original === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = original;
     await admin.query(`DROP SCHEMA IF EXISTS "${versioned}" CASCADE; DROP SCHEMA IF EXISTS "${partial}" CASCADE`);
+    await admin.end();
+  }
+});
+
+test("existing v7 databases are upgraded to v8 with teams", async () => {
+  const schema = `orbit_upgrade_${randomBytes(8).toString("hex")}`;
+  const admin = new pg.Client({ connectionString });
+  const original = process.env.DATABASE_URL;
+  await admin.connect();
+  let store: Awaited<ReturnType<typeof openRuntimeDatabase>> | undefined;
+  try {
+    await admin.query(`CREATE SCHEMA "${schema}"; SET search_path TO "${schema}"`);
+    await admin.query(postgresSchema);
+    await admin.query(`CREATE TABLE orbit_schema_version (version INTEGER PRIMARY KEY CHECK (version = 7));
+      INSERT INTO orbit_schema_version VALUES (7)`);
+    const url = new URL(connectionString!);
+    url.searchParams.set("options", `-c search_path=${schema}`);
+    process.env.DATABASE_URL = url.toString();
+    store = await openRuntimeDatabase();
+    assert.equal((await admin.query("SELECT version FROM orbit_schema_version")).rows[0]?.version, 8);
+    assert.equal((await admin.query("SELECT count(*)::int AS n FROM teams")).rows[0]?.n, 0);
+    await store.close();
+    store = await openRuntimeDatabase();
+  } finally {
+    await store?.close();
+    if (original === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = original;
+    await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
     await admin.end();
   }
 });

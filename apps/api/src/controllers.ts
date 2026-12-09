@@ -155,6 +155,11 @@ export class TasksController {
   comment(@Req() request: OrbitRequest, @Param("id") id: string, @Body() body: unknown) {
     return this.service.comment(request.orbit, id, body);
   }
+  @Delete(":id")
+  @HttpCode(200)
+  remove(@Req() request: OrbitRequest, @Param("id") id: string) {
+    return this.service.deleteTask(request.orbit.user, id);
+  }
 }
 @Controller("api/projects")
 @UseGuards(SessionGuard)
@@ -167,6 +172,29 @@ export class ProjectsController {
   @Patch(":id")
   update(@Req() request: OrbitRequest, @Param("id") id: string, @Body() body: unknown) {
     return this.service.updateProject(request.orbit.user, id, body);
+  }
+  @Delete(":id")
+  @HttpCode(200)
+  remove(@Req() request: OrbitRequest, @Param("id") id: string) {
+    return this.service.deleteProject(request.orbit.user, id);
+  }
+}
+@Controller("api/teams")
+@UseGuards(SessionGuard)
+export class TeamsController {
+  constructor(private readonly service: OrbitService) {}
+  @Post()
+  create(@Req() request: OrbitRequest, @Body() body: unknown) {
+    return this.service.createTeam(request.orbit.user, body);
+  }
+  @Patch(":id")
+  update(@Req() request: OrbitRequest, @Param("id") id: string, @Body() body: unknown) {
+    return this.service.updateTeam(request.orbit.user, id, body);
+  }
+  @Delete(":id")
+  @HttpCode(200)
+  remove(@Req() request: OrbitRequest, @Param("id") id: string) {
+    return this.service.deleteTeam(request.orbit.user, id);
   }
 }
 @Controller("api/inbox")

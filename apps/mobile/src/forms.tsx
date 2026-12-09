@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, Switch, Text, View } from "react-native";
 import Constants from "expo-constants";
-import type { Person, Phase, Preferences, TaskDetail, Workspace } from "./types";
+import type { Person, Phase, Preferences, Project, TaskDetail, Workspace } from "./types";
 import {
   Action,
   Avatar,
   Badge,
   Chip,
+  ConfirmDelete,
   ErrorBox,
   Field,
   Icon,
+  LinkedText,
   Sheet,
   c,
   phaseMeta,
@@ -18,6 +20,7 @@ import {
 } from "./ui";
 import { ApiError } from "./api";
 import DateField from "./DateField";
+import { normalizeUrl, splitLinks } from "./links";
 
 export type Api = <T>(path: string, method?: string, data?: unknown) => Promise<T>;
 export type PrefsInput = Omit<Preferences, "push" | "urgent" | "muted_projects"> & {
@@ -36,6 +39,94 @@ export function prefsInput(prefs: Preferences): PrefsInput {
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong. Please retry.";
 
+/** Multiline description with a guided "add link" helper; links render as tappable text. */
+export function DescriptionField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [url, setUrl] = useState("");
+  const normalized = normalizeUrl(url);
+  const links = splitLinks(value).filter((part) => part.url);
+  function addLink() {
+    if (!normalized) return;
+    const separator = !value || value.endsWith("\n") ? "" : value.endsWith(" ") ? "" : "\n";
+    onChange(`${value}${separator}${normalized}`);
+    setUrl("");
+    setAdding(false);
+  }
+  return (
+    <View style={{ gap: 12 }}>
+      <Field
+        label="Description (optional)"
+        value={value}
+        onChange={onChange}
+        multiline
+        maxLength={5000}
+        placeholder="Add context, acceptance criteria or paste a link..."
+        hint="Links starting with https:// or www. become tappable."
+      />
+      {links.length > 0 && (
+        <View style={{ gap: 8 }}>
+          <Text style={s.label}>Links in this description</Text>
+          {links.map((link, index) => (
+            <View key={`${link.url}-${index}`} style={[s.row, { gap: 8 }]}>
+              <Icon name="link-outline" size={16} color={c.blue} />
+              <LinkedText text={link.text} style={[s.muted, { flex: 1 }]} />
+            </View>
+          ))}
+        </View>
+      )}
+      {adding ? (
+        <View style={[s.card, { padding: 16, gap: 12 }]}>
+          <Field
+            label="Link address"
+            value={url}
+            onChange={setUrl}
+            keyboardType="url"
+            placeholder="https://example.com/spec"
+          />
+          {!!url.trim() && !normalized && (
+            <Text style={{ color: c.red, fontSize: 13 }}>
+              Enter a web address such as https://example.com.
+            </Text>
+          )}
+          <View style={s.row}>
+            <View style={{ flex: 1 }}>
+              <Action
+                secondary
+                onPress={() => {
+                  setAdding(false);
+                  setUrl("");
+                }}
+              >
+                Cancel
+              </Action>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Action disabled={!normalized} onPress={addLink}>
+                Add link
+              </Action>
+            </View>
+          </View>
+        </View>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setAdding(true)}
+          style={({ pressed }) => [s.row, { minHeight: 44, gap: 8, alignSelf: "flex-start", opacity: pressed ? 0.6 : 1 }]}
+        >
+          <Icon name="link-outline" size={18} color={c.green} />
+          <Text style={[s.label, { color: c.green }]}>Add a link</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
 export function TaskSheet({
   taskId,
   workspace,
@@ -43,6 +134,7 @@ export function TaskSheet({
   offline,
   onClose,
   onSaved,
+  onDeleted,
 }: {
   taskId: string;
   workspace: Workspace;
@@ -50,6 +142,7 @@ export function TaskSheet({
   offline: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
+  onDeleted: () => Promise<void>;
 }) {
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [error, setError] = useState("");
@@ -195,7 +288,7 @@ export function TaskSheet({
               ))}
               {!owners.length && <Text style={s.muted}>No authorized assignees are available for this project.</Text>}
               <DateField value={due} onChange={setDue} />
-              <Field label="Description (optional)" value={description} onChange={setDescription} multiline />
+              <DescriptionField value={description} onChange={setDescription} />
               <Text style={s.label}>Task phase</Text>
               {(["Not started", "In progress", "Blocked", "Done"] as Phase[]).map((p) => (
                 <Pressable
@@ -289,11 +382,15 @@ export function TaskSheet({
                 ))}
               </View>
               <Text style={s.h2}>What needs to happen</Text>
-              <Text style={s.body}>{task.description || "No description added."}</Text>
+              {task.description ? (
+                <LinkedText text={task.description} style={s.body} />
+              ) : (
+                <Text style={s.muted}>No description added. Edit the task to add context or links.</Text>
+              )}
               {!!task.blocker && (
                 <View style={{ backgroundColor: c.amberBg, borderRadius: 14, padding: 18, gap: 8 }}>
                   <Text style={[s.label, { color: c.amber }]}>Blocker</Text>
-                  <Text style={s.body}>{task.blocker}</Text>
+                  <LinkedText text={task.blocker} style={s.body} />
                 </View>
               )}
               {task.completed_at && (
@@ -319,7 +416,7 @@ export function TaskSheet({
                   key={a.id}
                   style={{ borderLeftWidth: 2, borderLeftColor: c.line, paddingLeft: 14, gap: 4 }}
                 >
-                  <Text style={s.body}>{a.message}</Text>
+                  <LinkedText text={a.message} style={s.body} />
                   <Text style={s.muted}>
                     {a.actor_name} / {new Date(a.created_at).toLocaleString()}
                   </Text>
@@ -347,6 +444,16 @@ export function TaskSheet({
               >
                 Post update
               </Action>
+              <View style={[s.rule, { marginTop: 8 }]} />
+              <ConfirmDelete
+                label="Delete task"
+                message="This permanently removes the task and its activity history for everyone."
+                disabled={offline || busy}
+                onConfirm={async () => {
+                  await api(`/tasks/${encodeURIComponent(taskId)}`, "DELETE");
+                  await onDeleted();
+                }}
+              />
             </>
           )}
         </>
@@ -531,14 +638,7 @@ export function CreateSheet({
             <Text style={[s.label, { color: c.green }]}>Additional details</Text>
             <Icon name={advanced ? "chevron-up" : "chevron-down"} color={c.green} size={17} />
           </Pressable>
-          {advanced && (
-            <Field
-              label="Description (optional)"
-              value={description}
-              onChange={setDescription}
-              multiline
-            />
-          )}
+          {advanced && <DescriptionField value={description} onChange={setDescription} />}
         </>
       )}
       {!!error && <ErrorBox message={error} />}
@@ -561,6 +661,75 @@ export function CreateSheet({
         Only people in the authorized owning branch can be assigned. Sharing a project never grants
         access.
       </Text>
+    </Sheet>
+  );
+}
+export function ProjectSheet({
+  project,
+  taskCount,
+  api,
+  offline,
+  onClose,
+  onSaved,
+  onDeleted,
+}: {
+  project: Project;
+  taskCount: number;
+  api: Api;
+  offline: boolean;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+  onDeleted: () => Promise<void>;
+}) {
+  const [name, setName] = useState(project.name);
+  const [due, setDue] = useState(project.due_date);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const changed = name.trim() !== project.name || due !== project.due_date;
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/projects/${encodeURIComponent(project.id)}`, "PATCH", {
+        name: name.trim(),
+        due_date: due,
+      });
+      await onSaved();
+      onClose();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Sheet title="Edit project" onClose={onClose} offline={offline}>
+      <Field label="Project name" value={name} onChange={setName} maxLength={100} />
+      <DateField value={due} onChange={setDue} />
+      {!!error && <ErrorBox message={error} />}
+      <Action
+        busy={busy}
+        disabled={offline || !changed || name.trim().length < 2 || !due}
+        onPress={() => {
+          void save();
+        }}
+      >
+        Save changes
+      </Action>
+      <View style={[s.rule, { marginTop: 8 }]} />
+      <ConfirmDelete
+        label="Delete project"
+        message={
+          taskCount
+            ? `This also deletes its ${taskCount} ${taskCount === 1 ? "task" : "tasks"} and their activity. This can't be undone.`
+            : "This project has no tasks. This can't be undone."
+        }
+        disabled={offline || busy}
+        onConfirm={async () => {
+          await api(`/projects/${encodeURIComponent(project.id)}`, "DELETE");
+          await onDeleted();
+        }}
+      />
     </Sheet>
   );
 }
