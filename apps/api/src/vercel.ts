@@ -1,19 +1,19 @@
-import { createApp } from "./app.ts";
-import { openRuntimeDatabase } from "./runtime-database.ts";
-import { deliverPush, refreshInbox } from "./notifications.ts";
-import { OrbitService } from "./orbit.service.ts";
-import { createServerlessHandler } from "./vercel-handler.ts";
+import { createApp } from "./routes/app.ts";
+import { openRuntimeDatabase } from "./models/runtime-database.ts";
+import { deliverPush, refreshInbox } from "./services/notifications.ts";
+import { WorkspaceContext } from "./services/workspace-context.ts";
+import { createServerlessHandler } from "./routes/vercel-handler.ts";
 
 export default createServerlessHandler(async () => {
   const db = await openRuntimeDatabase(process.env.DATABASE_URL, { seed: false });
   try {
     const app = await createApp(db, { worker: false });
-    const service = app.get(OrbitService);
+    const context = app.get(WorkspaceContext);
     return {
       handle: app.getHttpAdapter().getInstance(),
       runNotifications: () => db.runExclusive("notifications", async () => {
-        await refreshInbox(db, service.timezone);
-        await deliverPush(db, service.timezone);
+        await refreshInbox(db, context.timezone);
+        await deliverPush(db, context.timezone);
       }),
     };
   } catch (error) {

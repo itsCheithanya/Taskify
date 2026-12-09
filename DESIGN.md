@@ -24,13 +24,16 @@ flowchart LR
 
 | Component | Responsibility | Main implementation |
 |---|---|---|
-| Client | Authentication forms, navigation, scoped views, boards, hierarchy, account and preferences | [App.tsx](./apps/mobile/src/App.tsx), [screens.tsx](./apps/mobile/src/screens.tsx), [forms.tsx](./apps/mobile/src/forms.tsx) |
-| Client data and storage | API calls, bearer token storage, timeout and error handling | [api.ts](./apps/mobile/src/api.ts), [types.ts](./apps/mobile/src/types.ts) |
-| API | Routes, session guard, validation, authorization and business operations | [controllers.ts](./apps/api/src/controllers.ts), [orbit.service.ts](./apps/api/src/orbit.service.ts), [app.ts](./apps/api/src/app.ts) |
-| Access scope | Recursive reporting subtree, task/project visibility and summaries | [scope.ts](./apps/api/src/scope.ts) |
-| Persistence | PostgreSQL schema initialization and asynchronous runtime with connection-scoped transactions | [database.ts](./apps/api/src/database.ts), [runtime-database.ts](./apps/api/src/runtime-database.ts) |
-| Notifications | Inbox snapshots, escalation and optional push delivery | [notifications.ts](./apps/api/src/notifications.ts), [notification.worker.ts](./apps/api/src/notification.worker.ts) |
-| Serverless hosting | Cached API initialization, production-only authenticated notification jobs, no interval worker | [vercel.ts](./apps/api/src/vercel.ts), [vercel-handler.ts](./apps/api/src/vercel-handler.ts), [vercel.json](./vercel.json) |
+| Client views | Screen and sheet rendering, reusable controls and boards | [pages/](./apps/mobile/src/pages), [components/](./apps/mobile/src/components) |
+| Client controllers | Hooks coordinate user events, loading and error states, navigation and requests | [hooks/](./apps/mobile/src/hooks) |
+| Client models and data access | Domain types and view calculations, shared HTTP client and session storage | [models/](./apps/mobile/src/models), [api/](./apps/mobile/src/api) |
+| API routing and controllers | NestJS route decorators map HTTP methods to thin controllers; route composition registers controllers and providers | [controllers/](./apps/api/src/controllers), [routes/app.ts](./apps/api/src/routes/app.ts) |
+| API middleware | Session and identity guards run before body validation; a global filter formats errors | [middlewares/](./apps/api/src/middlewares), [request-schemas.ts](./apps/api/src/models/request-schemas.ts) |
+| API business rules | Services by feature enforce permissions, coordinate transactions and produce JSON results | [services/](./apps/api/src/services) |
+| Models and persistence | Domain entities, scoped queries, PostgreSQL schema and connection-scoped transactions | [models/](./apps/api/src/models) |
+| Serverless hosting | Cached API initialization, production-only authenticated notification jobs, no interval worker | [vercel.ts](./apps/api/src/vercel.ts), [vercel-handler.ts](./apps/api/src/routes/vercel-handler.ts), [vercel.json](./vercel.json) |
+
+API request flow: route → guards → body validation → controller → service → PostgreSQL. Successful routes keep their existing JSON shapes; errors use the shared `{ "error": "…" }` envelope. The client follows the reverse boundary: views call hook actions, and hooks use the shared API client. The Expo and NestJS entry points and local startup commands are unchanged.
 
 ## 3. Accounts, identity and access
 

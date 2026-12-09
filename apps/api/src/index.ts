@@ -1,5 +1,5 @@
-import { openRuntimeDatabase } from "./runtime-database.ts";
-import { createApp } from "./app.ts";
+import { openRuntimeDatabase } from "./models/runtime-database.ts";
+import { createApp } from "./routes/app.ts";
 import { existsSync } from "node:fs";
 
 if (existsSync(".env")) process.loadEnvFile(".env");

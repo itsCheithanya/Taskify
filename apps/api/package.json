@@ -7,16 +7,16 @@
     "dev": "nest start --watch",
     "start": "npm run build && node dist/index.js",
     "start:prod": "node dist/index.js",
-    "user:create": "node --experimental-strip-types src/create-user.ts",
-    "demo:setup": "node --experimental-strip-types src/setup-demo.ts",
-    "export:test-data": "node --experimental-strip-types src/export-test-data.ts",
-    "db:check": "node --experimental-strip-types src/check-database.ts",
-    "test:runtime:postgres": "npm run build && node --test dist/postgres-runtime.test.js",
+    "user:create": "node --experimental-strip-types src/cli/create-user.ts",
+    "demo:setup": "node --experimental-strip-types src/cli/setup-demo.ts",
+    "export:test-data": "node --experimental-strip-types src/cli/export-test-data.ts",
+    "db:check": "node --experimental-strip-types src/cli/check-database.ts",
+    "test:runtime:postgres": "npm run build && node --test dist/tests/postgres-runtime.test.js",
     "test:postgres": "npm run test:runtime:postgres",
     "typecheck": "tsc --noEmit",
     "build": "nest build",
     "build:vercel": "nest build --path tsconfig.vercel.json",
-    "test": "npm run build && node --test dist/api.test.js dist/signup.test.js dist/postgres-runtime.test.js dist/postgres-cli.test.js dist/vercel-handler.test.js"
+    "test": "npm run build && node --test dist/tests/*.test.js"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.0",
