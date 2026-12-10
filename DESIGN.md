@@ -62,7 +62,7 @@ These are **subtree permissions**, not unrestricted visibility to every user in 
 ### Authentication and account
 
 1. Create an account and then sign in using email and password. Existing provisioned/demo usernames also work at sign-in.
-2. The Account panel shows profile information, notification preferences, delegation requests and granted access.
+2. The Account panel shows profile information (including an editable phone number), whether deadline reminders are allowed on the device, notification preferences, delegation requests and granted access. Sign-up accepts an optional phone number.
 3. Signing out removes the current session and that account's registered devices; an impersonation stop is different and only ends the delegated session.
 
 ### Navigation and dashboard
@@ -115,9 +115,10 @@ An impersonation session lasts up to four hours, keeps both effective user and a
 
 ### Inbox and notification preferences
 
-- Inbox groups visible project updates as daily `brief`, urgent `attention` for blocked/overdue tasks, `reminder` for the user's own incomplete overdue tasks, and `escalation` for overdue tasks owned by reporting descendants. Reminder and escalation entries identify the task and due date. A person's own tasks are not escalated to themselves.
+- Inbox groups visible project updates as daily `brief`, urgent `attention` for blocked/overdue tasks, `reminder` for the user's own incomplete overdue tasks, `due_soon` for the user's own open tasks due today or tomorrow, and `escalation` for overdue tasks owned by reporting descendants. Reminder and escalation entries identify the task and due date. A person's own tasks are not escalated to themselves.
 - Groups are per user, project, day and type. New overdue tasks reopen reminder or escalation groups; today's group is removed when no corresponding overdue tasks remain. Read/unread state belongs to the recipient. Scope or task-owner changes remove stale snapshots; API responses compare saved and current summaries.
 - Preferences include daily brief time, push/urgent toggles, quiet hours, muted projects and saved task/project filters. Dates/times use `ORG_TIMEZONE` (default `Asia/Kolkata`).
+- On first launch the native app asks for notification permission (Android 13+ `POST_NOTIFICATIONS`) and creates a high-importance "Task deadlines" channel. It then schedules **on-device** reminders for the signed-in user's open tasks — the day before, on the due day and the day after the deadline — at the user's daily brief time, plus one daily summary for tasks already overdue. They are rescheduled whenever the workspace refreshes, cleared on sign-out or while viewing on behalf of someone else, capped at 60, and open the task when tapped. They need no server push. The planner lives in [reminders.ts](./apps/mobile/src/models/reminders.ts), the native adapter in [deviceNotifications.ts](./apps/mobile/src/api/deviceNotifications.ts) and the controller in [useTaskReminders.ts](./apps/mobile/src/hooks/useTaskReminders.ts). When the server has push enabled and the build has an EAS project, the device's Expo token is also registered automatically.
 - The local worker runs on API startup and every minute. Vercel exposes a production-only, bearer-authenticated scheduled endpoint; no cloud scheduler is configured by default. The requested GitHub notification workflow has been removed. Push is off unless `PUSH_ENABLED=true`, the user enables it and a device is registered. Reminders and escalations require urgent alerts enabled for push. Push uses Expo with generic notification content, respects quiet hours/mutes and checks Expo ticket acceptance, not downstream delivery receipts. Inbox works without push; the client refreshes while active and on foreground.
 
 ### Offline, accessibility and platform behavior
@@ -128,7 +129,7 @@ The UI includes labelled controls, safe areas, system text scaling, Android back
 
 ## 5. Data model
 
-The PostgreSQL application schema is version **8**, which adds `teams` and `team_members` to version 7. Existing version 7 databases are upgraded automatically on startup. Foreign keys enforce relationships; IDs, dates and timestamps are stored as text unless noted. PK = primary key; FK = foreign key; nullable columns are identified below. The diagram shows relationships; the tables following it are authoritative for columns.
+The PostgreSQL application schema is version **9**: version 8 added `teams` and `team_members` to version 7, and version 9 adds the optional `users.phone` column. Existing version 7 and 8 databases are upgraded automatically on startup. Foreign keys enforce relationships; IDs, dates and timestamps are stored as text unless noted. PK = primary key; FK = foreign key; nullable columns are identified below. The diagram shows relationships; the tables following it are authoritative for columns.
 
 ```mermaid
 erDiagram
@@ -162,7 +163,7 @@ erDiagram
 
 | Table | Columns and constraints | Purpose |
 |---|---|---|
-| `users` | `id` PK; unique `email`; `name`, `password_hash`, `role`, `title`, `team`; nullable `parent_id` FK → users; nullable unique `username` | Account, profile and legacy reporting parent. `role` is a legacy compatibility field with `ceo`, `manager`, `employee` values. |
+| `users` | `id` PK; unique `email`; `name`, `password_hash`, `role`, `title`, `team`; nullable `parent_id` FK → users; nullable unique `username`; nullable `phone` (schema v9) | Account, profile and legacy reporting parent. `role` is a legacy compatibility field with `ceo`, `manager`, `employee` values. |
 | `projects` | `id` PK; `name`; `owner_id`, `branch_id` FKs → users; `due_date`; `phase` (`Not started`, `In progress`, `Done`) | Project ownership and the root of its assignable branch. |
 | `tasks` | `id` PK; `title`; `project_id` FK → projects; `owner_id` FK → users; `phase`, `due_date`, `description`, `blocker`, `updated_at`; nullable `completed_at`, `completed_by` FK → users; integer `version` | Assigned work, completion and optimistic concurrency. |
 | `activity` | `id` PK; `task_id` FK → tasks; `actor_id` FK → users; `message`, `created_at` | Task creation/status/comment history; delegated task activity includes a textual delegate note. |
@@ -197,6 +198,7 @@ All paths below are relative to the API host. Except health, signup and login, r
 | `PATCH /api/tasks/:id` / `POST /api/tasks/:id/comments` | Update any of `title`, `project_id`, `owner_id`, `due_date`, `description`, `phase` and `blocker` with required `version`; append a `message`. Project/assignee changes require a visible project and an authorized assignee within its branch. |
 | `GET /api/inbox` / `PATCH /api/inbox/:id` | Get visible notification groups / mark one read. |
 | `PUT /api/preferences` / `POST /api/devices` | Replace preference fields / register an Expo push token. |
+| `PUT /api/profile` | Set or clear the caller's own phone number (`{ phone }`, 7–15 digits with optional `+`; separators are stripped). Rejected while viewing on behalf of someone else. |
 | `POST /api/reporting/requests` | Invite a prospective manager with `{ "email": "existing-account-email" }`. |
 | `POST /api/reporting/requests/:userId` / `DELETE /api/reporting/requests/:managerId` | Invited manager accepts/declines with `{ "accept": true/false }` / sender cancels. |
 | `DELETE /api/reporting/links/:otherUserId` | Either party removes an accepted reporting relationship, including a legacy link. |
@@ -215,7 +217,7 @@ Server middleware uses Helmet, configured CORS origins, a 300-requests/minute AP
 - Vercel hosting uses `DATABASE_URL`, never ephemeral SQLite. The serverless entry initializes NestJS once per instance with the interval worker disabled. PostgreSQL transactions hold a dedicated connection, and scheduled notification jobs use an advisory lock to avoid overlapping execution. The application data model and permission rules are unchanged.
 - [Backend CI and deployment](./.github/workflows/backend.yml) validates changes. Vercel's Git integration automatically deploys `main`; optional CI-gated deployment requires `VERCEL_ACTIONS_DEPLOY=true` and production-environment secrets. An external scheduler may call `GET /api/cron/notifications` using `CRON_SECRET`; previews cannot run it. Neon PostgreSQL is recommended through Vercel Marketplace, with a direct TLS connection for session-level advisory locks and a five-connection pool per function instance. Provisioning and credentials remain operator prerequisites.
 - `make setup`, `make api`, `make web`, `make android`, and `make android-apk` are local entry points. The debug APK is a development client requiring a running Expo server; it is not a standalone production release.
-- `make postgres-up` starts persistent PostgreSQL on Podman's Docker-compatible socket. `make mobile-api API_URL=https://...` verifies the backend before saving the mobile endpoint. `make android-apk-release API_URL=https://...` bundles a standalone test APK with the generated test signing key.
+- `make postgres-up` starts persistent PostgreSQL on Podman's Docker-compatible socket. `API_URL` defaults to the production backend `https://taskify-1-dun.vercel.app`. `make mobile-api` verifies the backend before saving the mobile endpoint. `make android-apk-release` runs [build-release-apk.sh](./apps/mobile/scripts/build-release-apk.sh), which embeds `API_URL`, runs prebuild, trusts a Zscaler root CA for Gradle when present and bundles a standalone test APK with the generated test signing key. `make web-release` exports the web app for the same URL.
 - `npm run typecheck`, `npm test` and `npm run build:web` validate types, PostgreSQL API/mobile/serverless tests and the web bundle. API tests use temporary schemas in a disposable PostgreSQL database as described in the README.
 - Old local SQLite files are not read, deleted or uploaded. A fresh PostgreSQL database does not contain the old accounts or work; any data transfer requires a separate verified cutover.
 

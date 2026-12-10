@@ -10,6 +10,7 @@ export interface Person {
   team: string;
   parent_id: string | null;
   parent_ids?: string[];
+  phone?: string | null;
 }
 export interface Summary {
   total: number;
@@ -114,13 +115,14 @@ export interface Notice {
   project_name: string;
   team: string;
   owner_name: string;
-  kind: "brief" | "attention" | "escalation" | "reminder";
+  kind: "brief" | "attention" | "escalation" | "reminder" | "due_soon";
   summary: Summary;
   created_at: string;
   read_at: string | null;
   changed: boolean;
   escalations: Escalation[];
   reminders: Escalation[];
+  dueSoon: Escalation[];
 }
 export interface Activity {
   id: string;

@@ -121,6 +121,11 @@ export class WorkspaceService {
     return { ok: true };
   }
 
+  async updateProfile(user: Person, body: RequestBody<"profile">) {
+    (await this.db.prepare("UPDATE users SET phone=? WHERE id=?").run(body.phone, user.id));
+    return { ok: true, phone: body.phone };
+  }
+
   async registerDevice(user: Person, body: RequestBody<"device">) {
     const { token } = body;
     (await this.db

@@ -10,14 +10,31 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.northstar.orbit",
-      "infoPlist": { "ITSAppUsesNonExemptEncryption": false }
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
-    "android": { "package": "com.northstar.orbit", "edgeToEdgeEnabled": true },
+    "android": {
+      "package": "com.northstar.orbit",
+      "edgeToEdgeEnabled": true,
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ]
+    },
     "web": {
       "bundler": "metro",
       "name": "Orbit - Your company, in focus",
       "description": "A calm workspace for projects, people and progress."
     },
-    "plugins": ["expo-secure-store", "expo-notifications"]
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#12634C"
+        }
+      ]
+    ]
   }
 }

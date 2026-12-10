@@ -85,7 +85,7 @@ CREATE TABLE devices (
 );
 `;
 
-export const schemaVersion = 8;
+export const schemaVersion = 9;
 
 // v8 adds named teams on top of the v7 base schema.
 export const postgresTeamsSchema = `
@@ -100,3 +100,6 @@ CREATE TABLE team_members (
 );
 CREATE INDEX team_members_user ON team_members(user_id);
 `;
+
+// v9 adds an optional contact phone number to users.
+export const postgresPhoneSchema = `ALTER TABLE users ADD COLUMN phone TEXT;`;

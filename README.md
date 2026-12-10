@@ -108,6 +108,8 @@ For the demo, sign in as Sam and invite Alex by username or email, then sign in 
 
 ### Deadline escalation
 
+Installing the Android/iOS app asks for notification permission on first launch. Once allowed, the phone shows on-device reminders for your own open tasks the day before, on the due day and when they become overdue (at your daily brief time), without any server push setup. Inbox also shows a **Due soon** group for your tasks due today or tomorrow.
+
 When a task's deadline passes without it being marked Done, its assignee receives a **Your overdue tasks** reminder in Inbox, including the task and due date. Every person up the assignee's reporting chain receives a separate **Deadline escalation** group naming the task and assignee. Groups are per project and day; a new overdue task reopens the group, and today's reminder or escalation disappears when no tasks remain overdue. The app refreshes the inbox while active and on return to the foreground.
 
 The Inbox works without mobile push. A phone notification outside the app requires the native push setup below, the user's OS permission, enabled push and urgent alerts, and a running API worker or the serverless notification schedule described below. Quiet hours and project mutes apply; messages are generic and delivery is best-effort.
@@ -179,10 +181,10 @@ To build an installable **development** APK without an emulator, run `make andro
 For a **standalone local test APK** connected to a deployed backend:
 
 ```bash
-make android-apk-release API_URL=https://YOUR_PRODUCTION_DOMAIN
+make android-apk-release   # defaults to API_URL=https://taskify-1-dun.vercel.app
 ```
 
-This verifies `/health` before saving `EXPO_PUBLIC_API_URL` in the ignored mobile `.env`, then bundles the app using Gradle's release variant. No Expo development server is needed. The generated Android project uses a debug signing key for this testing variant; configure your own release key before store distribution. To configure the endpoint without building, use `make mobile-api API_URL=https://YOUR_PRODUCTION_DOMAIN`. Do not include `/api` in the URL. The endpoint is compiled into the app, so rebuild after changing it.
+This saves `EXPO_PUBLIC_API_URL` in the ignored mobile `.env` (override with `API_URL=https://...`), trusts a Zscaler root CA for Gradle when one is in the macOS keychain, then bundles the app using Gradle's release variant. No Expo development server is needed. The generated Android project uses a debug signing key for this testing variant; configure your own release key before store distribution. To configure the endpoint without building, use `make mobile-api API_URL=https://YOUR_PRODUCTION_DOMAIN`. Do not include `/api` in the URL. The endpoint is compiled into the app, so rebuild after changing it.
 
 EAS profiles are included. From `apps\mobile`, use an EAS CLI installation/account:
 

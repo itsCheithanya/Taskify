@@ -7,7 +7,7 @@ import { useLogin } from "../hooks/useLogin";
 export function Login({ onLogin, notice }: { onLogin: (token: string) => Promise<void>; notice: string }) {
   const { width } = useWindowDimensions();
   const {
-    email, setEmail, password, setPassword, signup, setSignup, name, setName, title, setTitle, team, setTeam, confirmPassword, setConfirmPassword, created, setCreated, busy, error, setError, submit,
+    email, setEmail, password, setPassword, signup, setSignup, name, setName, title, setTitle, team, setTeam, phone, setPhone, confirmPassword, setConfirmPassword, created, setCreated, busy, error, setError, submit,
   } = useLogin(onLogin);
   return (
     <KeyboardAvoidingView
@@ -115,6 +115,15 @@ export function Login({ onLogin, notice }: { onLogin: (token: string) => Promise
               <>
                 <Field label="Job title" value={title} onChange={setTitle} placeholder="Your job title" />
                 <Field label="Team" value={team} onChange={setTeam} placeholder="Your team" />
+                <Field
+                  label="Phone number (optional)"
+                  value={phone}
+                  onChange={setPhone}
+                  placeholder="+91 98765 43210"
+                  keyboardType="phone-pad"
+                  hint="Include your country code"
+                  maxLength={32}
+                />
               </>
             )}
             <Field

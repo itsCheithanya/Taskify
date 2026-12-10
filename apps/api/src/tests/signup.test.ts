@@ -159,3 +159,27 @@ test("reporting trees depend on relationships, not legacy role", async () => {
 
   });
 });
+
+test("phone numbers are optional, validated and editable only by the account itself", async () => {
+  return db.runInContext(async () => {
+  const phoneAccount = { ...account, name: "Phone Owner", email: "phone@example.com" };
+  assert.equal((await post("/signup", { ...phoneAccount, phone: "call me" })).status, 400);
+  assert.equal((await post("/signup", { ...phoneAccount, phone: "+91 98765-43210" })).status, 201);
+  const login = await post("/login", { email: phoneAccount.email, password });
+  const call = async (path: string, method: string, body?: unknown) => {
+    const response = await fetch(`${base}/api${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${String(login.data.token)}`, "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, data: await response.json() as { user: { phone: string | null } } };
+  };
+  assert.equal((await call("/workspace", "GET")).data.user.phone, "+919876543210");
+  assert.equal((await call("/profile", "PUT", { phone: "12" })).status, 400);
+  assert.equal((await call("/profile", "PUT", { phone: "(415) 555-0100" })).status, 200);
+  assert.equal((await call("/workspace", "GET")).data.user.phone, "4155550100");
+  assert.equal((await call("/profile", "PUT", { phone: "" })).status, 200);
+  assert.equal((await call("/workspace", "GET")).data.user.phone, null);
+
+  });
+});

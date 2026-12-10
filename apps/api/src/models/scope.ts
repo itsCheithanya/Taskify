@@ -2,7 +2,7 @@ import type { Person, Phase, Project, Task } from "./entities.ts";
 import type { RuntimeStore } from "./runtime-database.ts";
 
 export const phases: Phase[] = ["Done", "In progress", "Not started", "Blocked"];
-export const publicPersonColumns = "id,name,email,role,title,team,parent_id,username";
+export const publicPersonColumns = "id,name,email,role,title,team,parent_id,username,phone";
 export type ScopedPerson = Person & { parent_ids: string[] };
 
 export async function scopePeople(db: RuntimeStore, userId: string): Promise<ScopedPerson[]> {

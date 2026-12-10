@@ -22,7 +22,7 @@ export function Inbox({
         ? !n.read_at
         : filter === "Escalations"
           ? n.kind === "escalation"
-          : n.kind === "attention" || n.kind === "reminder"),
+          : n.kind === "attention" || n.kind === "reminder" || n.kind === "due_soon"),
   );
   const unread = notices.filter((n) => !n.read_at).length;
   return (
@@ -86,7 +86,9 @@ export function Inbox({
               <Text style={[s.h2, { fontSize: 17, flex: 1 }]}>{n.project_name}</Text>
             </View>
             <Text style={s.muted}>
-              {n.kind === "reminder"
+              {n.kind === "due_soon"
+                ? "Due soon"
+                : n.kind === "reminder"
                 ? "Your overdue tasks"
                 : n.kind === "escalation"
                 ? "Deadline escalation"
@@ -102,17 +104,19 @@ export function Inbox({
             Snapshot: {shortDate(n.created_at)}, {n.created_at.slice(11, 16)} / {data.timezone}
           </Text>
           <View style={s.rule} />
-          {n.kind === "escalation" || n.kind === "reminder" ? (
+          {n.kind === "escalation" || n.kind === "reminder" || n.kind === "due_soon" ? (
             <View style={{ gap: 8 }}>
-              <Text style={[s.label, { color: c.red }]}>
-                {n.kind === "reminder"
+              <Text style={[s.label, { color: n.kind === "due_soon" ? c.amber : c.red }]}>
+                {n.kind === "due_soon"
+                  ? `${n.dueSoon.length} of your ${n.dueSoon.length === 1 ? "tasks is" : "tasks are"} due today or tomorrow`
+                  : n.kind === "reminder"
                   ? `${n.reminders.length} of your ${n.reminders.length === 1 ? "tasks is" : "tasks are"} overdue and not completed`
                   : `${n.escalations.length} overdue ${n.escalations.length === 1 ? "task hasn't" : "tasks haven't"} been completed by their assignee`}
               </Text>
-              {(n.kind === "reminder" ? n.reminders : n.escalations).map((escalation) => (
+              {(n.kind === "due_soon" ? n.dueSoon : n.kind === "reminder" ? n.reminders : n.escalations).map((escalation) => (
                 <View
                   key={escalation.taskId}
-                  style={[s.between, { backgroundColor: c.redBg, padding: 10, borderRadius: 10 }]}
+                  style={[s.between, { backgroundColor: n.kind === "due_soon" ? c.amberBg : c.redBg, padding: 10, borderRadius: 10 }]}
                 >
                   <View style={{ flex: 1 }}>
                     <Text style={s.label}>{escalation.title}</Text>

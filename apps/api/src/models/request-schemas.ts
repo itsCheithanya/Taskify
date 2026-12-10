@@ -14,6 +14,12 @@ const teamSchema = z.object({
       member_ids: z.array(z.string()).max(200),
     });
 
+// Accepts international formats such as +91 98765 43210; blank input clears the number.
+const phoneSchema = z.string().trim().max(32)
+  .transform((value) => value.replace(/[\s().-]/g, ""))
+  .pipe(z.union([z.literal(""), z.string().regex(/^\+?[0-9]{7,15}$/, "Enter a valid phone number, e.g. +919876543210.")]))
+  .transform((value) => value || null);
+
 export const requestSchemas = {
   login: z
   .object({ email: z.string().trim().min(3).max(254), password: z.string().min(1).max(256) }),
@@ -24,7 +30,9 @@ export const requestSchemas = {
     password: z.string().min(12).max(256),
     title: z.string().trim().min(2).max(100),
     team: z.string().trim().min(2).max(100),
+    phone: phoneSchema.optional(),
   }),
+  profile: z.object({ phone: phoneSchema.nullable() }),
   updateTask: z
   .object({
     title: z.string().trim().min(2).max(150).optional(),

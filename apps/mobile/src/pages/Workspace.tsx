@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Action, Avatar, Chip, ErrorBox, Field, Icon, IconButton, Search, Sheet, c, s } from "../components/ui";
 import { KanbanBoard } from "../components/KanbanBoard";
 import { PeopleFilter } from "../components/PeopleFilter";
+import { ProfileContact } from "../components/ProfileContact";
 import { Logo } from "../components/Logo";
 import { Login } from "./Login";
 import { useWorkspace } from "../hooks/useWorkspace";
@@ -34,7 +35,7 @@ export function Workspace() {
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const {
-    token, booting, workspace, notices, tab, projectId, setProjectId, taskId, setTaskId, projectFilter, taskFilter, snapshotFilter, setSnapshotFilter, snapshotQuery, setSnapshotQuery, snapshotPeople, setSnapshotPeople, editProject, setEditProject, create, setCreate, createPhase, preferences, setPreferences, account, setAccount, teamFocus, setTeamFocus, loading, offline, error, notice, setNotice, scroll, clearSession, api, refresh, moveTask, showAddDelegate, setShowAddDelegate, delegateBusy, delegateIdentity, setDelegateIdentity, delegateError, accessIdentity, setAccessIdentity, reportingEmail, setReportingEmail, reportingError, reportingBusy, changeReporting, requestAccess, respondAccess, cancelAccess, addDelegate, respondDelegate, removeDelegate, cancelDelegateRequest, openCreate, impersonateBusy, startImpersonate, stopImpersonate, navigate, openProject, updateProjectFilter, updateTaskFilter, openNotice, signIn, signOut, changeProjectPhase,
+    token, booting, workspace, notices, tab, projectId, setProjectId, taskId, setTaskId, projectFilter, taskFilter, snapshotFilter, setSnapshotFilter, snapshotQuery, setSnapshotQuery, snapshotPeople, setSnapshotPeople, editProject, setEditProject, create, setCreate, createPhase, preferences, setPreferences, account, setAccount, teamFocus, setTeamFocus, loading, offline, error, notice, setNotice, scroll, clearSession, api, refresh, moveTask, showAddDelegate, setShowAddDelegate, delegateBusy, delegateIdentity, setDelegateIdentity, delegateError, accessIdentity, setAccessIdentity, reportingEmail, setReportingEmail, reportingError, reportingBusy, changeReporting, requestAccess, respondAccess, cancelAccess, addDelegate, respondDelegate, removeDelegate, cancelDelegateRequest, openCreate, impersonateBusy, startImpersonate, stopImpersonate, navigate, openProject, updateProjectFilter, updateTaskFilter, openNotice, signIn, signOut, changeProjectPhase, notificationsGranted,
   } = useWorkspace();
   if (booting)
     return (
@@ -573,6 +574,16 @@ export function Workspace() {
             Orbit user
             {workspace.user.username ? ` / ${workspace.user.username}` : ""}
           </Text>
+          {workspace.impersonating ? (
+            workspace.user.phone ? <Text style={s.body}>{workspace.user.phone}</Text> : null
+          ) : (
+            <ProfileContact
+              workspace={workspace}
+              api={api}
+              onSaved={refresh}
+              notificationsGranted={notificationsGranted}
+            />
+          )}
           <View style={[s.row, { padding: 15, backgroundColor: c.mint, borderRadius: 12 }]}>
             <Icon name="shield-checkmark-outline" color={c.green} />
             <Text style={[s.muted, { flex: 1, color: c.green }]}>

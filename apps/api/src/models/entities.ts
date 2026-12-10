@@ -9,6 +9,7 @@ export interface Person {
   team: string;
   parent_id: string | null;
   username?: string | null;
+  phone?: string | null;
 }
 export interface Task {
   id: string;

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import pg from "pg";
 import { seedDatabase } from "./demo-data.ts";
-import { postgresSchema, postgresTables, postgresTeamsSchema, schemaVersion } from "./postgres-schema.ts";
+import { postgresPhoneSchema, postgresSchema, postgresTables, postgresTeamsSchema, schemaVersion } from "./postgres-schema.ts";
 
 type Value = string | number | bigint | Uint8Array | null;
 type Row = Record<string, unknown>;
@@ -30,6 +30,7 @@ async function initializePostgres(client: pg.PoolClient) {
       `SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname=current_schema() AND c.relkind IN ('r','p','v','m','f','S')`,
     );
+    let from = 7;
     if (!objects.rows.length) {
       await client.query(postgresSchema);
     } else if (objects.rows.some((row) => row.name === "orbit_schema_version")) {
@@ -39,8 +40,9 @@ async function initializePostgres(client: pg.PoolClient) {
         await client.query("COMMIT");
         return;
       }
-      if (current !== 7)
-        throw new Error(`Unsupported PostgreSQL schema version; expected version 7 or ${schemaVersion}.`);
+      if (current !== 7 && current !== 8)
+        throw new Error(`Unsupported PostgreSQL schema version; expected version 7, 8 or ${schemaVersion}.`);
+      from = current;
       await client.query("DROP TABLE orbit_schema_version");
     } else {
       // Migration imports exactly these tables; reject partial or foreign schemas.
@@ -71,7 +73,8 @@ async function initializePostgres(client: pg.PoolClient) {
       if (JSON.stringify(actualShape) !== JSON.stringify(expectedShape))
         throw new Error("Unknown PostgreSQL schema; migrated tables do not match Orbit v7.");
     }
-    await client.query(postgresTeamsSchema);
+    if (from < 8) await client.query(postgresTeamsSchema);
+    await client.query(postgresPhoneSchema);
     await client.query(
       `CREATE TABLE orbit_schema_version (version INTEGER PRIMARY KEY CHECK (version = ${schemaVersion}))`,
     );

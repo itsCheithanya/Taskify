@@ -4,7 +4,7 @@ import { Reflector } from "@nestjs/core";
 import { SessionGuard } from "./session.guard.ts";
 import type { OrbitRequest } from "./session.guard.ts";
 
-type IdentityAction = "delegation" | "reporting" | "switch";
+type IdentityAction = "delegation" | "reporting" | "switch" | "profile";
 const identityAction = Symbol("identityAction");
 
 @Injectable()

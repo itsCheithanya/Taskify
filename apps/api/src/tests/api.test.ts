@@ -612,6 +612,29 @@ test("overdue reminders reach assignees and managers separately and clear when r
 
   });
 });
+test("tasks due today or tomorrow raise a due-soon notice for their assignee only", async () => {
+  return db.runInContext(async () => {
+  const project = await call<{ id: string }>("/projects", "alex", "POST", {
+    name: "Due soon project", owner_id: "alex", due_date: "2099-01-01",
+  });
+  // Tomorrow relative to the fixed test clock (2026-12-01 in Asia/Kolkata).
+  const date = "2026-12-02";
+  const task = await call<{ id: string }>("/tasks", "alex", "POST", {
+    title: "Ship tomorrow", project_id: project.data.id, owner_id: "leo", due_date: date,
+  });
+  await call("/tasks", "alex", "POST", {
+    title: "Far away", project_id: project.data.id, owner_id: "leo", due_date: "2099-01-01",
+  });
+  const inbox = async (user: string) => (await call<{ notifications: {
+    project_id: string; kind: string; dueSoon: { taskId: string; dueDate: string }[];
+  }[] }>("/inbox", user)).data.notifications.filter((n) => n.project_id === project.data.id && n.kind === "due_soon");
+  assert.deepEqual((await inbox("leo"))[0]?.dueSoon.map((t) => [t.taskId, t.dueDate]), [[task.data.id, date]]);
+  assert.equal((await inbox("alex")).length, 0);
+  assert.equal((await call(`/tasks/${task.data.id}`, "leo", "PATCH", { version: 1, phase: "Done" })).status, 200);
+  assert.equal((await inbox("leo")).length, 0);
+
+  });
+});
 test("each accepted reporting parent receives escalation without notifying unrelated accounts", async () => {
   return db.runInContext(async () => {
   (await db.prepare("INSERT INTO reporting_links(user_id,manager_id,created_at) VALUES (?,?,?)").run("leo", "priya", "2026-01-01"));

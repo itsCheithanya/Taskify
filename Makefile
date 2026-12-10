@@ -2,9 +2,11 @@
 
 NPM ?= npm
 ANDROID_API_URL ?= http://10.0.2.2:4000
+# Production backend used by release builds (APK and web export).
+API_URL ?= https://taskify-1-dun.vercel.app
 PODMAN_HOST ?= unix:///var/run/docker.sock
 
-.PHONY: help setup postgres-up postgres-stop database api mobile web demo-setup android android-apk mobile-api android-apk-release typecheck test
+.PHONY: help setup postgres-up postgres-stop database api mobile web demo-setup android android-apk mobile-api android-apk-release web-release typecheck test
 
 help:
 	@printf '%s\n' \
@@ -18,8 +20,9 @@ help:
 		'make web          Start the browser preview' \
 		'make android      Build and run the development app on an Android device' \
 		'make android-apk  Build a development APK (requires the Expo server)' \
-		'make mobile-api API_URL=https://...  Verify API and save mobile endpoint' \
-		'make android-apk-release API_URL=https://...  Build standalone test APK' \
+		'make mobile-api   Verify $(API_URL) and save it as the mobile endpoint' \
+		'make android-apk-release  Build standalone APK for $(API_URL) (override with API_URL=...)' \
+		'make web-release  Export the web app for $(API_URL)' \
 		'make typecheck    Check TypeScript' \
 		'make test         Run the project tests'
 
@@ -63,11 +66,11 @@ android-apk:
 mobile-api:
 	cd apps/mobile && node scripts/configure-api.mjs "$(API_URL)"
 
-android-apk-release: mobile-api
-	cd apps/mobile && $(NPM) exec -- expo prebuild --platform android --no-install
-	cd apps/mobile/android && ./gradlew assembleRelease
-	@printf '%s\n' 'Standalone test APK: apps/mobile/android/app/build/outputs/apk/release/app-release.apk'
-	@printf '%s\n' 'Uses the generated debug signing key for testing only; not for store distribution.'
+android-apk-release:
+	./apps/mobile/scripts/build-release-apk.sh "$(API_URL)"
+
+web-release:
+	cd apps/mobile && EXPO_PUBLIC_API_URL="$(API_URL)" $(NPM) run build:web
 
 typecheck:
 	$(NPM) run typecheck

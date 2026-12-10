@@ -424,7 +424,7 @@ export function Field({
   placeholder?: string;
   multiline?: boolean;
   secure?: boolean;
-  keyboardType?: "default" | "email-address" | "url";
+  keyboardType?: "default" | "email-address" | "url" | "phone-pad";
   hint?: string;
   maxLength?: number;
 }) {

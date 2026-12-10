@@ -42,6 +42,13 @@ export class InboxService {
           ownerName: string;
           dueDate: string;
         }[];
+        dueSoon?: {
+          taskId: string;
+          title: string;
+          ownerId: string;
+          ownerName: string;
+          dueDate: string;
+        }[];
       };
       const owners = tasks
         .filter((t) => t.project_id === project.id)
@@ -63,6 +70,7 @@ export class InboxService {
           changed: JSON.stringify(snapshot.summary) !== JSON.stringify(project.summary),
           escalations: snapshot.escalations ?? [],
           reminders: snapshot.reminders ?? [],
+          dueSoon: snapshot.dueSoon ?? [],
         },
       ];
     });

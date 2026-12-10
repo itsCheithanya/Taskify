@@ -6,6 +6,7 @@ import type { Filter, MoveTask, Notice, Phase, Workspace } from "../models/types
 import { homeTab } from "../models/navigation";
 import type { Tab } from "../models/navigation";
 import { prefsInput } from "../models/preferences";
+import { useTaskReminders } from "./useTaskReminders";
 
 export function useWorkspace() {
   const [token, setToken] = useState<string | null>(null);
@@ -402,6 +403,10 @@ export function useWorkspace() {
       setNotice(e instanceof Error ? e.message : "Could not open this update. Retry.");
     }
   }
+  const { notificationsGranted } = useTaskReminders(workspace, token, api, (id) => {
+    if (activeToken.current) setTaskId(id);
+    else pendingLink.current = id;
+  });
   async function signIn(next: string) {
     await tokenStore.set(next);
     setNotice("");
@@ -427,6 +432,6 @@ export function useWorkspace() {
     }
   }
   return {
-    token, booting, workspace, notices, tab, projectId, setProjectId, taskId, setTaskId, projectFilter, taskFilter, snapshotFilter, setSnapshotFilter, snapshotQuery, setSnapshotQuery, snapshotPeople, setSnapshotPeople, editProject, setEditProject, create, setCreate, createPhase, preferences, setPreferences, account, setAccount, teamFocus, setTeamFocus, loading, offline, error, notice, setNotice, scroll, clearSession, api, refresh, moveTask, showAddDelegate, setShowAddDelegate, delegateBusy, delegateIdentity, setDelegateIdentity, delegateError, accessIdentity, setAccessIdentity, reportingEmail, setReportingEmail, reportingError, reportingBusy, changeReporting, requestAccess, respondAccess, cancelAccess, addDelegate, respondDelegate, removeDelegate, cancelDelegateRequest, openCreate, impersonateBusy, startImpersonate, stopImpersonate, navigate, openProject, updateProjectFilter, updateTaskFilter, openNotice, signIn, signOut, changeProjectPhase,
+    token, booting, workspace, notices, tab, projectId, setProjectId, taskId, setTaskId, projectFilter, taskFilter, snapshotFilter, setSnapshotFilter, snapshotQuery, setSnapshotQuery, snapshotPeople, setSnapshotPeople, editProject, setEditProject, create, setCreate, createPhase, preferences, setPreferences, account, setAccount, teamFocus, setTeamFocus, loading, offline, error, notice, setNotice, scroll, clearSession, api, refresh, moveTask, showAddDelegate, setShowAddDelegate, delegateBusy, delegateIdentity, setDelegateIdentity, delegateError, accessIdentity, setAccessIdentity, reportingEmail, setReportingEmail, reportingError, reportingBusy, changeReporting, requestAccess, respondAccess, cancelAccess, addDelegate, respondDelegate, removeDelegate, cancelDelegateRequest, openCreate, impersonateBusy, startImpersonate, stopImpersonate, navigate, openProject, updateProjectFilter, updateTaskFilter, openNotice, signIn, signOut, changeProjectPhase, notificationsGranted,
   };
 }

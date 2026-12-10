@@ -48,10 +48,10 @@ export class AuthService {
         throw new ConflictException("An account already uses this email. Please sign in.");
       const id = randomUUID();
       (await this.db.prepare(
-        "INSERT INTO users(id,name,email,password_hash,role,title,team,parent_id) VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO users(id,name,email,password_hash,role,title,team,parent_id,phone) VALUES (?,?,?,?,?,?,?,?,?)",
       ).run(
         id, input.name, input.email, hashPassword(input.password),
-        "employee", input.title, input.team, null,
+        "employee", input.title, input.team, null, input.phone ?? null,
       ));
       (await this.db.prepare("INSERT INTO preferences(user_id) VALUES (?)").run(id));
       (await this.db.exec("COMMIT"));

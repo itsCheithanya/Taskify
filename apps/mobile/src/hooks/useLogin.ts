@@ -9,6 +9,7 @@ export function useLogin(onLogin: (token: string) => Promise<void>) {
   const [name, setName] = useState("");
   const [title, setTitle] = useState("");
   const [team, setTeam] = useState("");
+  const [phone, setPhone] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [created, setCreated] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -23,6 +24,7 @@ export function useLogin(onLogin: (token: string) => Promise<void>) {
         if (password !== confirmPassword) throw new Error("Passwords do not match.");
         await request<{ ok: boolean }>("/signup", null, "POST", {
           name, email: email.trim(), password, title, team,
+          ...(phone.trim() ? { phone: phone.trim() } : {}),
         });
         setSignup(false);
         setPassword("");
@@ -42,6 +44,6 @@ export function useLogin(onLogin: (token: string) => Promise<void>) {
     }
   }
   return {
-    email, setEmail, password, setPassword, signup, setSignup, name, setName, title, setTitle, team, setTeam, confirmPassword, setConfirmPassword, created, setCreated, busy, error, setError, submit,
+    email, setEmail, password, setPassword, signup, setSignup, name, setName, title, setTitle, team, setTeam, phone, setPhone, confirmPassword, setConfirmPassword, created, setCreated, busy, error, setError, submit,
   };
 }

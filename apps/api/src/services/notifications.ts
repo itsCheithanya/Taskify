@@ -35,8 +35,14 @@ export function orgTime(timezone: string, now = new Date()) {
     hour12: false,
   }).format(now);
 }
+function nextDay(date: string) {
+  const next = new Date(`${date}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
 export async function refreshInbox(db: RuntimeStore, timezone: string, now = new Date()) {
   const date = today(timezone, now);
+  const tomorrow = nextDay(date);
   const time = orgTime(timezone, now);
   const people = (await db
     .prepare(`SELECT ${publicPersonColumns} FROM users`)
@@ -86,12 +92,23 @@ export async function refreshInbox(db: RuntimeStore, timezone: string, now = new
             dueDate: t.due_date,
           }))
           .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.taskId.localeCompare(b.taskId));
+        const dueSoon = projectTasks
+          .filter((t) => t.owner_id === user.id && t.phase !== "Done" && t.due_date >= date && t.due_date <= tomorrow)
+          .map((t) => ({
+            taskId: t.id,
+            title: t.title,
+            ownerId: t.owner_id,
+            ownerName: user.name,
+            dueDate: t.due_date,
+          }))
+          .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.taskId.localeCompare(b.taskId));
         const snapshot = JSON.stringify({
           summary: p.summary,
           taskVersions,
           riskKeys,
           escalations,
           reminders,
+          dueSoon,
           snapshotAt: `${date}T${time}:00`,
         });
         const existingRows = (await db
@@ -106,6 +123,7 @@ export async function refreshInbox(db: RuntimeStore, timezone: string, now = new
         if (prefs.urgent && (p.summary.overdue || p.summary.blocked)) kinds.push("attention");
         if (escalations.length) kinds.push("escalation");
         if (reminders.length) kinds.push("reminder");
+        if (dueSoon.length) kinds.push("due_soon");
         for (const kind of kinds) {
           // A single group per project/day/type, never one alert per routine transition.
           const stamp = `${date}T00:00:00`;
@@ -131,13 +149,16 @@ export async function refreshInbox(db: RuntimeStore, timezone: string, now = new
                 String(existing.id),
               ));
             }
-          } else if (kind === "escalation" || kind === "reminder") {
+          } else if (kind === "escalation" || kind === "reminder" || kind === "due_soon") {
             const previous = JSON.parse(String(existing.snapshot)) as {
               escalations?: { taskId: string }[];
               reminders?: { taskId: string }[];
+              dueSoon?: { taskId: string }[];
             };
-            const currentItems = kind === "escalation" ? escalations : reminders;
-            const oldItems = (kind === "escalation" ? previous.escalations : previous.reminders) ?? [];
+            const currentItems = kind === "escalation" ? escalations : kind === "reminder" ? reminders : dueSoon;
+            const oldItems = (kind === "escalation"
+              ? previous.escalations
+              : kind === "reminder" ? previous.reminders : previous.dueSoon) ?? [];
             const oldIds = oldItems.map((e) => e.taskId);
             if (currentItems.some((item) => !oldIds.includes(item.taskId))) {
               (await db.prepare(
@@ -151,7 +172,7 @@ export async function refreshInbox(db: RuntimeStore, timezone: string, now = new
             }
           }
         }
-        for (const [kind, items] of [["escalation", escalations], ["reminder", reminders]] as const) {
+        for (const [kind, items] of [["escalation", escalations], ["reminder", reminders], ["due_soon", dueSoon]] as const) {
           if (!items.length)
             (await db.prepare("DELETE FROM notifications WHERE user_id=? AND project_id=? AND kind=? AND substr(created_at,1,10)=?")
               .run(user.id, p.id, kind, date));
@@ -201,7 +222,9 @@ export async function deliverPush(db: RuntimeStore, timezone: string) {
         devices.map((d) => ({
           to: d.token,
           title: "Orbit",
-          body: row.kind === "reminder"
+          body: row.kind === "due_soon"
+            ? "You have tasks due today or tomorrow. Open Orbit to review them."
+            : row.kind === "reminder"
             ? "You have overdue tasks. Open Orbit to review them."
             : row.kind === "escalation"
               ? "A task in your reporting scope is overdue. Open Orbit to review it."
